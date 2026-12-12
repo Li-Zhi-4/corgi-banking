@@ -1,0 +1,439 @@
+{
+  "startedAt": "2026-12-12T20:04:01.342Z",
+  "finishedAt": "2026-12-12T20:05:31.474Z",
+  "db": "supabase",
+  "ids": {
+    "account": "sandbox_account_f32hq2bc3nj6xvm9axw2",
+    "accountNumber": "sandbox_account_number_ftxm5jrnommc7uf7sg0g",
+    "card": "sandbox_card_twj4eqggcxpv99ncc8if",
+    "businessAccount": "0827d8be-30a3-44cc-ac15-330faa67dbad",
+    "inboundAch": "sandbox_inbound_ach_transfer_qmlkeihqet85014vpcj2",
+    "authPending": "sandbox_pending_transaction_dunqa1kw4hfs4893mwbr",
+    "cardPayment": "sandbox_card_payment_ccpdpirpz38kb8t95u6p",
+    "settlementTxn": "sandbox_transaction_mukuumxx1xubaqahwfgx",
+    "refundTxn": "sandbox_transaction_nyvq612prn59fd933vq5"
+  },
+  "rows": [
+    {
+      "label": "0 opened",
+      "expected": {
+        "ledger": 0,
+        "available": 0
+      },
+      "ours": {
+        "ledgerCents": 0,
+        "holdsCents": 0,
+        "availableCents": 0,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 0,
+        "available": 0
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 3310
+    },
+    {
+      "label": "a pending incoming",
+      "expected": {
+        "ledger": 0,
+        "available": 0,
+        "pendingIncoming": 50000
+      },
+      "ours": {
+        "ledgerCents": 0,
+        "holdsCents": 0,
+        "availableCents": 0,
+        "pendingIncomingCents": 50000
+      },
+      "bank": {
+        "current": 0,
+        "available": 0
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 3261
+    },
+    {
+      "label": "a accepted",
+      "expected": {
+        "ledger": 50000,
+        "available": 50000,
+        "pendingIncoming": 0
+      },
+      "ours": {
+        "ledgerCents": 50000,
+        "holdsCents": 0,
+        "availableCents": 50000,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 50000,
+        "available": 50000
+      },
+      "ok": true,
+      "polls": 10,
+      "waitedMs": 56384
+    },
+    {
+      "label": "b authorized",
+      "expected": {
+        "ledger": 50000,
+        "available": 42000
+      },
+      "ours": {
+        "ledgerCents": 50000,
+        "holdsCents": -8000,
+        "availableCents": 42000,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 50000,
+        "available": 42000
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 3956
+    },
+    {
+      "label": "c settled",
+      "expected": {
+        "ledger": 43500,
+        "available": 42000
+      },
+      "ours": {
+        "ledgerCents": 43500,
+        "holdsCents": -1500,
+        "availableCents": 42000,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 43500,
+        "available": 42000
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 5304
+    },
+    {
+      "label": "d reversed",
+      "expected": {
+        "ledger": 43500,
+        "available": 43500
+      },
+      "ours": {
+        "ledgerCents": 43500,
+        "holdsCents": 0,
+        "availableCents": 43500,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 43500,
+        "available": 43500
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 3619
+    },
+    {
+      "label": "e after duplicates",
+      "expected": {
+        "ledger": 43500,
+        "available": 43500
+      },
+      "ours": {
+        "ledgerCents": 43500,
+        "holdsCents": 0,
+        "availableCents": 43500,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 43500,
+        "available": 43500
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 3196
+    },
+    {
+      "label": "f refunded",
+      "expected": {
+        "ledger": 50000,
+        "available": 50000
+      },
+      "ours": {
+        "ledgerCents": 50000,
+        "holdsCents": 0,
+        "availableCents": 50000,
+        "pendingIncomingCents": 0
+      },
+      "bank": {
+        "current": 50000,
+        "available": 50000
+      },
+      "ok": true,
+      "polls": 1,
+      "waitedMs": 2996
+    }
+  ],
+  "checks": [
+    {
+      "name": "replayed event is ignored (layer 1: event ID)",
+      "ok": true,
+      "detail": {
+        "outcome": "duplicate_ignored",
+        "journalIds": [],
+        "deliveryId": 23
+      }
+    },
+    {
+      "name": "forged event applies with no new journal (layer 2: txn key)",
+      "ok": true,
+      "detail": {
+        "outcome": "applied",
+        "journalIds": [],
+        "deliveryId": 24
+      }
+    },
+    {
+      "name": "journal count unchanged",
+      "ok": true,
+      "detail": {
+        "before": 5,
+        "after": 5
+      }
+    },
+    {
+      "name": "journal kinds J1..J6",
+      "ok": true,
+      "detail": [
+        "inbound_ach_credit",
+        "hold_placed",
+        "hold_changed",
+        "card_settlement",
+        "hold_released",
+        "card_refund"
+      ]
+    },
+    {
+      "name": "customer-side amounts J1..J6",
+      "ok": true,
+      "detail": [
+        50000,
+        -8000,
+        6500,
+        -6500,
+        1500,
+        6500
+      ]
+    },
+    {
+      "name": "J1 key is txn:{id}",
+      "ok": true,
+      "detail": "txn:sandbox_transaction_0o8t8y7tejjwh6tlnzw7"
+    },
+    {
+      "name": "J2 key is hold:{pending}:1",
+      "ok": true,
+      "detail": "hold:sandbox_pending_transaction_dunqa1kw4hfs4893mwbr:1"
+    },
+    {
+      "name": "J4 key is the settlement",
+      "ok": true,
+      "detail": "txn:sandbox_transaction_mukuumxx1xubaqahwfgx"
+    },
+    {
+      "name": "J5 (release) relates to J2 (placed)",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "J6 (refund) relates to J4 (settlement) via simulation_intent",
+      "ok": true,
+      "detail": {
+        "related": 4,
+        "method": "simulation_intent"
+      }
+    },
+    {
+      "name": "effective_at never goes backwards",
+      "ok": true,
+      "detail": [
+        "2026-12-12T20:05:02.000Z",
+        "2026-12-12T20:05:07.000Z",
+        "2026-12-12T20:05:11.000Z",
+        "2026-12-12T20:05:11.000Z",
+        "2026-12-12T20:05:16.000Z",
+        "2026-12-12T20:05:27.000Z"
+      ]
+    },
+    {
+      "name": "authorization mirror is complete with nothing held",
+      "ok": true,
+      "detail": {
+        "status": "complete",
+        "held": 0
+      }
+    },
+    {
+      "name": "all ledger lines sum to zero",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "no failed events",
+      "ok": true,
+      "detail": [
+        {
+          "status": "applied",
+          "skip_reason": "",
+          "n": 13
+        },
+        {
+          "status": "skipped",
+          "skip_reason": "Not routed: account_number.created",
+          "n": 1
+        },
+        {
+          "status": "skipped",
+          "skip_reason": "Not routed: account.created",
+          "n": 1
+        },
+        {
+          "status": "skipped",
+          "skip_reason": "Not routed: card.created",
+          "n": 1
+        }
+      ]
+    }
+  ],
+  "pollOutcomes": {
+    "applied": 0,
+    "skipped": 1,
+    "duplicate_ignored": 7,
+    "failed": 0
+  },
+  "journals": [
+    {
+      "id": 1,
+      "kind": "inbound_ach_credit",
+      "idempotency_key": "txn:sandbox_transaction_0o8t8y7tejjwh6tlnzw7",
+      "source": "webhook",
+      "related_journal_id": null,
+      "link_method": null,
+      "effective_at": "2026-12-12T20:05:02.000Z",
+      "customer_cents": 50000
+    },
+    {
+      "id": 2,
+      "kind": "hold_placed",
+      "idempotency_key": "hold:sandbox_pending_transaction_dunqa1kw4hfs4893mwbr:1",
+      "source": "webhook",
+      "related_journal_id": null,
+      "link_method": null,
+      "effective_at": "2026-12-12T20:05:07.000Z",
+      "customer_cents": -8000
+    },
+    {
+      "id": 3,
+      "kind": "hold_changed",
+      "idempotency_key": "hold:sandbox_pending_transaction_dunqa1kw4hfs4893mwbr:2",
+      "source": "webhook",
+      "related_journal_id": null,
+      "link_method": null,
+      "effective_at": "2026-12-12T20:05:11.000Z",
+      "customer_cents": 6500
+    },
+    {
+      "id": 4,
+      "kind": "card_settlement",
+      "idempotency_key": "txn:sandbox_transaction_mukuumxx1xubaqahwfgx",
+      "source": "webhook",
+      "related_journal_id": null,
+      "link_method": null,
+      "effective_at": "2026-12-12T20:05:11.000Z",
+      "customer_cents": -6500
+    },
+    {
+      "id": 5,
+      "kind": "hold_released",
+      "idempotency_key": "hold:sandbox_pending_transaction_dunqa1kw4hfs4893mwbr:3",
+      "source": "webhook",
+      "related_journal_id": 2,
+      "link_method": null,
+      "effective_at": "2026-12-12T20:05:16.000Z",
+      "customer_cents": 1500
+    },
+    {
+      "id": 7,
+      "kind": "card_refund",
+      "idempotency_key": "txn:sandbox_transaction_nyvq612prn59fd933vq5",
+      "source": "webhook",
+      "related_journal_id": 4,
+      "link_method": "simulation_intent",
+      "effective_at": "2026-12-12T20:05:27.000Z",
+      "customer_cents": 6500
+    }
+  ],
+  "events": [
+    {
+      "status": "applied",
+      "skip_reason": "",
+      "n": 13
+    },
+    {
+      "status": "skipped",
+      "skip_reason": "Not routed: account_number.created",
+      "n": 1
+    },
+    {
+      "status": "skipped",
+      "skip_reason": "Not routed: account.created",
+      "n": 1
+    },
+    {
+      "status": "skipped",
+      "skip_reason": "Not routed: card.created",
+      "n": 1
+    }
+  ],
+  "deliveries": [
+    {
+      "source": "demo_forged",
+      "outcome": "applied",
+      "n": 1
+    },
+    {
+      "source": "increase_push",
+      "outcome": "applied",
+      "n": 12
+    },
+    {
+      "source": "increase_push",
+      "outcome": "duplicate_ignored",
+      "n": 1
+    },
+    {
+      "source": "increase_push",
+      "outcome": "skipped",
+      "n": 2
+    },
+    {
+      "source": "ops_replay",
+      "outcome": "duplicate_ignored",
+      "n": 1
+    },
+    {
+      "source": "poller",
+      "outcome": "duplicate_ignored",
+      "n": 7
+    },
+    {
+      "source": "poller",
+      "outcome": "skipped",
+      "n": 1
+    }
+  ],
+  "error": null
+}
