@@ -10,6 +10,10 @@ function connect(url: string, options: postgres.Options<Record<string, postgres.
 
 export type DbHandle = ReturnType<typeof connect>;
 export type Db = DbHandle["db"];
+/** A transaction handle, as passed to `db.transaction(async (tx) => ...)`. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+/** Anything that can run queries: the pool or an open transaction. */
+export type Executor = Db | Tx;
 
 // Reuse one pool per server instance, and across hot reloads in `next dev`.
 const globalForDb = globalThis as unknown as { appDb?: DbHandle };
@@ -24,8 +28,16 @@ export function getDb(): Db {
   return globalForDb.appDb.db;
 }
 
-/** Test database (Docker Postgres). Callers own the handle and must `sql.end()` it. */
-export function createTestDb(url = process.env.TEST_DATABASE_URL): DbHandle {
+/**
+ * Test database (Docker Postgres). Callers own the handle and must `sql.end()` it.
+ * `schema` points every pooled connection at a per-test schema (search_path), and names the
+ * connections after it (application_name) so a test can find its own backends in pg_stat_activity.
+ */
+export function createTestDb(url = process.env.TEST_DATABASE_URL, options: { schema?: string; max?: number } = {}): DbHandle {
   if (!url) throw new Error("Missing or invalid environment variables: TEST_DATABASE_URL");
-  return connect(url, { max: 5, onnotice: () => {} });
+  return connect(url, {
+    max: options.max ?? 5,
+    onnotice: () => {},
+    ...(options.schema ? { connection: { search_path: options.schema, application_name: options.schema } } : {}),
+  });
 }
