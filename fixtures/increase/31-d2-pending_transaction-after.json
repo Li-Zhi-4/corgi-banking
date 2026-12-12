@@ -1,0 +1,161 @@
+{
+  "type": "pending_transaction",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "amount": -1500,
+  "held_amount": 0,
+  "currency": "USD",
+  "completed_at": "2026-12-12T18:45:14Z",
+  "created_at": "2026-12-12T18:44:12Z",
+  "date": "2026-12-12",
+  "balance_impact": "affects_available_balance",
+  "description": "BLUE BOTTLE COFFEE",
+  "id": "sandbox_pending_transaction_dzm9r7wrs73ly0l2ghmr",
+  "route_id": "sandbox_card_d1qe3maxprgltdgv3cru",
+  "route_type": "card",
+  "source": {
+    "category": "card_authorization",
+    "card_authorization": {
+      "type": "card_authorization",
+      "id": "sandbox_card_authorization_sw3fbzmimy1zkx5e930t",
+      "card_payment_id": "sandbox_card_payment_nlvodjd3q6el89yz1dgz",
+      "original_card_payment_id": null,
+      "merchant_acceptor_id": "0966002480",
+      "merchant_descriptor": "BLUE BOTTLE COFFEE",
+      "merchant_category_code": "5734",
+      "terminal_id": "ICLZGWZW",
+      "merchant_city": "SANFRANCISCO",
+      "merchant_state": "CA",
+      "merchant_postal_code": "94108",
+      "merchant_country": "US",
+      "digital_wallet_token_id": null,
+      "physical_card_id": null,
+      "verification": {
+        "cardholder_address": {
+          "provided_postal_code": null,
+          "provided_line1": null,
+          "actual_postal_code": null,
+          "actual_line1": null,
+          "result": "not_checked"
+        },
+        "cardholder_name": null,
+        "card_verification_code": {
+          "result": "not_checked"
+        }
+      },
+      "additional_amounts": {
+        "total_healthcare": null,
+        "total_cumulative": null,
+        "surcharge": null,
+        "transit": null,
+        "vision": null,
+        "clinic": null,
+        "dental": null,
+        "prescription": null,
+        "original": null,
+        "unknown": null
+      },
+      "network_identifiers": {
+        "transaction_id": "750724618921889",
+        "trace_number": "447793",
+        "retrieval_reference_number": "345082663314",
+        "authorization_identification_response": "F61KTZ"
+      },
+      "network_risk_score": 85,
+      "network": "visa",
+      "network_details": {
+        "category": "visa",
+        "visa": {
+          "electronic_commerce_indicator": null,
+          "point_of_service_entry_mode": "manual",
+          "stand_in_processing_reason": null,
+          "terminal_entry_capability": null
+        },
+        "pulse": null
+      },
+      "amount": 8000,
+      "presentment_amount": 8000,
+      "presentment_currency": "USD",
+      "class_name": "card_authorization",
+      "currency": "USD",
+      "direction": "settlement",
+      "actioner": "increase",
+      "processing_category": "purchase",
+      "expires_at": "2026-12-17T23:59:59Z",
+      "real_time_decision_id": null,
+      "pending_transaction_id": "sandbox_pending_transaction_dzm9r7wrs73ly0l2ghmr",
+      "scheme_fees": [],
+      "healthcare": null
+    },
+    "amount": 8000,
+    "currency": "USD",
+    "class_name": "card_authorization",
+    "type": "card_authorization",
+    "id": "sandbox_card_authorization_sw3fbzmimy1zkx5e930t",
+    "card_payment_id": "sandbox_card_payment_nlvodjd3q6el89yz1dgz",
+    "original_card_payment_id": null,
+    "merchant_acceptor_id": "0966002480",
+    "merchant_descriptor": "BLUE BOTTLE COFFEE",
+    "merchant_category_code": "5734",
+    "terminal_id": "ICLZGWZW",
+    "merchant_city": "SANFRANCISCO",
+    "merchant_state": "CA",
+    "merchant_postal_code": "94108",
+    "merchant_country": "US",
+    "digital_wallet_token_id": null,
+    "physical_card_id": null,
+    "verification": {
+      "cardholder_address": {
+        "provided_postal_code": null,
+        "provided_line1": null,
+        "actual_postal_code": null,
+        "actual_line1": null,
+        "result": "not_checked"
+      },
+      "cardholder_name": null,
+      "card_verification_code": {
+        "result": "not_checked"
+      }
+    },
+    "additional_amounts": {
+      "total_healthcare": null,
+      "total_cumulative": null,
+      "surcharge": null,
+      "transit": null,
+      "vision": null,
+      "clinic": null,
+      "dental": null,
+      "prescription": null,
+      "original": null,
+      "unknown": null
+    },
+    "network_identifiers": {
+      "transaction_id": "750724618921889",
+      "trace_number": "447793",
+      "retrieval_reference_number": "345082663314",
+      "authorization_identification_response": "F61KTZ"
+    },
+    "network_risk_score": 85,
+    "network": "visa",
+    "network_details": {
+      "category": "visa",
+      "visa": {
+        "electronic_commerce_indicator": null,
+        "point_of_service_entry_mode": "manual",
+        "stand_in_processing_reason": null,
+        "terminal_entry_capability": null
+      },
+      "pulse": null
+    },
+    "presentment_amount": 8000,
+    "presentment_currency": "USD",
+    "direction": "settlement",
+    "actioner": "increase",
+    "processing_category": "purchase",
+    "expires_at": "2026-12-17T23:59:59Z",
+    "real_time_decision_id": null,
+    "pending_transaction_id": "sandbox_pending_transaction_dzm9r7wrs73ly0l2ghmr",
+    "scheme_fees": [],
+    "healthcare": null
+  },
+  "status": "complete"
+}

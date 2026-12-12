@@ -1,0 +1,7 @@
+{
+  "type": "balance_lookup",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "current_balance": 44000,
+  "available_balance": 32000,
+  "loan": null
+}

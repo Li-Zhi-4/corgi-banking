@@ -1,0 +1,30 @@
+{
+  "type": "card",
+  "id": "sandbox_card_d1qe3maxprgltdgv3cru",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "entity_id": null,
+  "created_at": "2026-12-12T18:41:51Z",
+  "description": "Spike card",
+  "last4": "2762",
+  "bin": "44137135",
+  "expiration_month": 12,
+  "expiration_year": 2030,
+  "status": "active",
+  "billing_address": {
+    "line1": "33 Liberty Street",
+    "line2": null,
+    "city": "New York",
+    "state": "NY",
+    "postal_code": "10045"
+  },
+  "cardholder_name": null,
+  "digital_wallet": {
+    "email": null,
+    "phone": null,
+    "digital_card_profile_id": null
+  },
+  "renewals": [],
+  "replacement_for": null,
+  "authorization_controls": null,
+  "idempotency_key": "stainless-node-retry-b248918e-1fd0-4245-9c77-b1d4211878a6"
+}

@@ -1,0 +1,65 @@
+{
+  "type": "ach_transfer",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "account_number": "****0000",
+  "addendum": null,
+  "addenda": {
+    "category": "other",
+    "freeform": null,
+    "payment_order_remittance_advice": null
+  },
+  "amount": 2500,
+  "currency": "USD",
+  "approval": null,
+  "cancellation": null,
+  "created_at": "2026-12-12T18:46:19Z",
+  "destination_account_holder": "business",
+  "external_account_id": "sandbox_external_account_m06jydyssaw5o59wka6n",
+  "id": "sandbox_ach_transfer_goh73mexjxcceln48194",
+  "network": "ach",
+  "notification_of_change": null,
+  "notifications_of_change": [],
+  "path": "/transfers/sandbox_ach_transfer_goh73mexjxcceln48194",
+  "return": null,
+  "routing_number": "011401533",
+  "statement_descriptor": null,
+  "status": "submitted",
+  "submission": {
+    "trace_number": "216432319458499",
+    "submitted_at": "2026-12-12T18:46:22Z",
+    "expected_funds_settlement_at": "2026-12-14T13:30:00Z",
+    "effective_date": "2026-12-13",
+    "expected_settlement_schedule": "future_dated",
+    "administrative_returns_expected_by": "2026-12-16T11:00:00Z"
+  },
+  "acknowledgement": {
+    "acknowledged_at": "2026-12-12T18:46:24Z"
+  },
+  "settlement": {
+    "settled_at": "2026-12-12T18:46:24Z"
+  },
+  "inbound_funds_hold": null,
+  "transaction_id": "sandbox_transaction_ksskeisaxe9y2zjzpumn",
+  "pending_transaction_id": "sandbox_pending_transaction_c0nm0o5svmbq1lpiv03o",
+  "company_descriptive_date": null,
+  "company_discretionary_data": null,
+  "company_entry_description": null,
+  "company_name": "SPIKE CO",
+  "company_id": "3637537494",
+  "funding": "checking",
+  "individual_id": null,
+  "individual_name": "PLAID CHECKING",
+  "effective_date": null,
+  "preferred_effective_date": {
+    "date": null,
+    "settlement_schedule": "same_day"
+  },
+  "standard_entry_class_code": "corporate_credit_or_debit",
+  "created_by": {
+    "category": "api_key",
+    "api_key": "[stripped]"
+  },
+  "transfer_session_id": null,
+  "idempotency_key": "fb35c759-3298-4713-a2ff-3f22c5bc6f59",
+  "unique_identifier": "fb35c759-3298-4713-a2ff-3f22c5bc6f59"
+}

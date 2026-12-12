@@ -1,0 +1,13 @@
+{
+  "type": "external_account",
+  "id": "sandbox_external_account_m06jydyssaw5o59wka6n",
+  "created_at": "2026-12-12T18:45:50Z",
+  "description": "Plaid Plaid Checking 0000",
+  "status": "active",
+  "routing_number": "011401533",
+  "account_number": "****0000",
+  "funding": "checking",
+  "account_holder": "business",
+  "verification_status": "unverified",
+  "idempotency_key": "stainless-node-retry-fbcde663-c3d9-4984-bb63-6450ceadef6c"
+}

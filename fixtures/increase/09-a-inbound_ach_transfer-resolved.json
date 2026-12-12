@@ -1,0 +1,36 @@
+{
+  "type": "inbound_ach_transfer",
+  "id": "sandbox_inbound_ach_transfer_32v1we4tf21grddw2tzw",
+  "amount": 50000,
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "account_number_id": "sandbox_account_number_9t3703t6roxunsngrsve",
+  "direction": "credit",
+  "status": "accepted",
+  "created_at": "2026-12-12T18:41:54Z",
+  "originator_company_name": "ACME PAYROLL",
+  "originator_company_descriptive_date": "121226",
+  "originator_company_discretionary_data": null,
+  "originator_company_entry_description": "PAYROLL",
+  "originator_company_id": "9341369484",
+  "originator_routing_number": "101050001",
+  "receiver_id_number": null,
+  "receiver_name": null,
+  "trace_number": "984776828943605",
+  "effective_date": "2026-12-12",
+  "standard_entry_class_code": "corporate_credit_or_debit",
+  "expected_settlement_schedule": "same_day",
+  "settlement": {
+    "settled_at": "2026-12-12T18:41:54Z",
+    "settlement_schedule": "same_day"
+  },
+  "automatically_resolves_at": "2026-12-12T18:43:24Z",
+  "addenda": null,
+  "acceptance": {
+    "accepted_at": "2026-12-12T18:44:05Z",
+    "transaction_id": "sandbox_transaction_wc4uedk46w9wdt6jog8d"
+  },
+  "decline": null,
+  "transfer_return": null,
+  "notification_of_change": null,
+  "international_addenda": null
+}

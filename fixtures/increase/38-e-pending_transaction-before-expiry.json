@@ -1,0 +1,161 @@
+{
+  "type": "pending_transaction",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "amount": -3000,
+  "held_amount": -3000,
+  "currency": "USD",
+  "completed_at": null,
+  "created_at": "2026-12-12T18:45:22Z",
+  "date": "2026-12-12",
+  "balance_impact": "affects_available_balance",
+  "description": "EXPIRY MERCHANT",
+  "id": "sandbox_pending_transaction_5oojxa1st7o3qnpxay7o",
+  "route_id": "sandbox_card_d1qe3maxprgltdgv3cru",
+  "route_type": "card",
+  "source": {
+    "category": "card_authorization",
+    "card_authorization": {
+      "type": "card_authorization",
+      "id": "sandbox_card_authorization_b0fc8c6jgfj69npgr7k5",
+      "card_payment_id": "sandbox_card_payment_7rlhrt5g9grseww6zhdm",
+      "original_card_payment_id": null,
+      "merchant_acceptor_id": "5262329695",
+      "merchant_descriptor": "EXPIRY MERCHANT",
+      "merchant_category_code": "5734",
+      "terminal_id": "QZXQPMKV",
+      "merchant_city": "SANFRANCISCO",
+      "merchant_state": "CA",
+      "merchant_postal_code": "94108",
+      "merchant_country": "US",
+      "digital_wallet_token_id": null,
+      "physical_card_id": null,
+      "verification": {
+        "cardholder_address": {
+          "provided_postal_code": null,
+          "provided_line1": null,
+          "actual_postal_code": null,
+          "actual_line1": null,
+          "result": "not_checked"
+        },
+        "cardholder_name": null,
+        "card_verification_code": {
+          "result": "not_checked"
+        }
+      },
+      "additional_amounts": {
+        "total_healthcare": null,
+        "total_cumulative": null,
+        "surcharge": null,
+        "transit": null,
+        "vision": null,
+        "clinic": null,
+        "dental": null,
+        "prescription": null,
+        "original": null,
+        "unknown": null
+      },
+      "network_identifiers": {
+        "transaction_id": "760877244921212",
+        "trace_number": "179956",
+        "retrieval_reference_number": "222371150514",
+        "authorization_identification_response": "VL8MSW"
+      },
+      "network_risk_score": 63,
+      "network": "visa",
+      "network_details": {
+        "category": "visa",
+        "visa": {
+          "electronic_commerce_indicator": null,
+          "point_of_service_entry_mode": "manual",
+          "stand_in_processing_reason": null,
+          "terminal_entry_capability": null
+        },
+        "pulse": null
+      },
+      "amount": 3000,
+      "presentment_amount": 3000,
+      "presentment_currency": "USD",
+      "class_name": "card_authorization",
+      "currency": "USD",
+      "direction": "settlement",
+      "actioner": "increase",
+      "processing_category": "purchase",
+      "expires_at": "2026-12-17T23:59:59Z",
+      "real_time_decision_id": null,
+      "pending_transaction_id": "sandbox_pending_transaction_5oojxa1st7o3qnpxay7o",
+      "scheme_fees": [],
+      "healthcare": null
+    },
+    "amount": 3000,
+    "currency": "USD",
+    "class_name": "card_authorization",
+    "type": "card_authorization",
+    "id": "sandbox_card_authorization_b0fc8c6jgfj69npgr7k5",
+    "card_payment_id": "sandbox_card_payment_7rlhrt5g9grseww6zhdm",
+    "original_card_payment_id": null,
+    "merchant_acceptor_id": "5262329695",
+    "merchant_descriptor": "EXPIRY MERCHANT",
+    "merchant_category_code": "5734",
+    "terminal_id": "QZXQPMKV",
+    "merchant_city": "SANFRANCISCO",
+    "merchant_state": "CA",
+    "merchant_postal_code": "94108",
+    "merchant_country": "US",
+    "digital_wallet_token_id": null,
+    "physical_card_id": null,
+    "verification": {
+      "cardholder_address": {
+        "provided_postal_code": null,
+        "provided_line1": null,
+        "actual_postal_code": null,
+        "actual_line1": null,
+        "result": "not_checked"
+      },
+      "cardholder_name": null,
+      "card_verification_code": {
+        "result": "not_checked"
+      }
+    },
+    "additional_amounts": {
+      "total_healthcare": null,
+      "total_cumulative": null,
+      "surcharge": null,
+      "transit": null,
+      "vision": null,
+      "clinic": null,
+      "dental": null,
+      "prescription": null,
+      "original": null,
+      "unknown": null
+    },
+    "network_identifiers": {
+      "transaction_id": "760877244921212",
+      "trace_number": "179956",
+      "retrieval_reference_number": "222371150514",
+      "authorization_identification_response": "VL8MSW"
+    },
+    "network_risk_score": 63,
+    "network": "visa",
+    "network_details": {
+      "category": "visa",
+      "visa": {
+        "electronic_commerce_indicator": null,
+        "point_of_service_entry_mode": "manual",
+        "stand_in_processing_reason": null,
+        "terminal_entry_capability": null
+      },
+      "pulse": null
+    },
+    "presentment_amount": 3000,
+    "presentment_currency": "USD",
+    "direction": "settlement",
+    "actioner": "increase",
+    "processing_category": "purchase",
+    "expires_at": "2026-12-17T23:59:59Z",
+    "real_time_decision_id": null,
+    "pending_transaction_id": "sandbox_pending_transaction_5oojxa1st7o3qnpxay7o",
+    "scheme_fees": [],
+    "healthcare": null
+  },
+  "status": "pending"
+}

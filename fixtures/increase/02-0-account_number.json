@@ -1,0 +1,20 @@
+{
+  "type": "account_number",
+  "account_id": "sandbox_account_rcwqe7o9ezrnzt6yt6bn",
+  "account_number": "****3042",
+  "id": "sandbox_account_number_9t3703t6roxunsngrsve",
+  "created_at": "2026-12-12T18:41:51Z",
+  "name": "Spike primary",
+  "path": "/account_numbers/sandbox_account_number_9t3703t6roxunsngrsve",
+  "routing_number": "123308582",
+  "status": "active",
+  "inbound_ach_debits": "allowed",
+  "unregistered_inbound_checks": "blocked",
+  "inbound_ach": {
+    "debit_status": "allowed"
+  },
+  "inbound_checks": {
+    "status": "check_transfers_only"
+  },
+  "idempotency_key": "stainless-node-retry-7a75836b-5ceb-4d67-894b-aa9423cc3e4a"
+}
