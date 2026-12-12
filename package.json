@@ -12,7 +12,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:test": "MIGRATE_TARGET=test drizzle-kit migrate",
-    "spike": "tsx scripts/spike.ts"
+    "spike": "tsx scripts/spike.ts",
+    "sandbox:run": "tsx scripts/sandbox-run.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
