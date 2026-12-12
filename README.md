@@ -32,7 +32,7 @@ _To be added._
 
 ## 8. Assumptions and simplifications
 
-See [DECISIONS.md](DECISIONS.md).
+_To be added: a decisions document will accompany the final submission._
 
 ## 9. What I left out and why
 

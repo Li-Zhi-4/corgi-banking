@@ -169,7 +169,9 @@ No `group.heartbeat` arrived during the run.
 
 ---
 
-## 5. Plan changes needed (proposed, not applied)
+## 5. Plan changes needed
+
+**Status (12 Dec):** approved and applied to PLAN.md, with item 2 changed. The debrief keeps the brief's steps, and the drawer's "Settle" is a **final** settlement (settle, then reverse the unsettled remainder), so there is no separate "release" step. See DECISIONS.md.
 
 1. **§D4 card settlement table, "Settled < authorized" row.**
    - Replace "Pending completes … release 80, posted −65. The $15 returns to available" with: "The Pending Transaction shrinks to the unsettled remainder (−15) and stays `pending`; Transaction −65 → hold Δ +65 (−80 → −15), posted −65. The remaining −15 is released by a merchant reversal of the remainder, or at `expires_at`."
