@@ -38,7 +38,16 @@ export interface DrawerAccount {
   cardLast4: string | null;
 }
 
-export function SandboxDrawer({ account, options }: { account: DrawerAccount | null; options: DrawerOptions | null }) {
+export function SandboxDrawer({
+  account,
+  options,
+  role = "owner",
+}: {
+  account: DrawerAccount | null;
+  options: DrawerOptions | null;
+  /** Who the drawer is mounted for. Ops gets the fault tools as well (PLAN §A: fault tools are ops-only). */
+  role?: "owner" | "ops";
+}) {
   return (
     <Sheet>
       <SheetTrigger render={<Button variant="outline" />}>Sandbox controls</SheetTrigger>
@@ -64,6 +73,7 @@ export function SandboxDrawer({ account, options }: { account: DrawerAccount | n
                 <Separator />
                 <IdempotencySection events={options.events} />
                 <Separator />
+                {role === "ops" && null /* P4: the ops-only "Fault injection" section goes here, followed by a <Separator />. */}
                 <Section title="Sync from Increase" note="Pulls any events we haven't seen. Webhooks don't reach a local server.">
                   <SyncButton />
                 </Section>
