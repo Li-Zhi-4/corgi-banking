@@ -18,14 +18,14 @@ export default async function HistoryPage({ searchParams }: PageProps<"/app/hist
   return (
     <section className="grid gap-3">
       <div className="grid gap-1">
-        <h1 className="text-xl font-semibold">History</h1>
+        <h1 className="text-xl font-semibold">Transactions</h1>
         <p className="text-sm text-muted-foreground">
-          One row per money movement, newest first. A card payment stays one row from hold to settlement; a refund is a row
+          Everything in and out of this account, newest first: card purchases, transfers and incoming funds. A card payment stays one row from hold to settlement; a refund is a row
           of its own, linked to the charge it refunds. Greyed rows were declined and never touched the balance.
         </p>
       </div>
       <HistoryTable rows={rows} sheetBase="/app/history" />
-      {paymentParam ? <PaymentSheet db={db} businessAccountId={account.id} transferId={paymentParam} closeHref="/app/history" /> : null}
+      {paymentParam ? <PaymentSheet db={db} businessAccountId={account.id} paymentRef={paymentParam} closeHref="/app/history" /> : null}
       {rowParam ? <HistoryRowSheet db={db} businessAccountId={account.id} rows={rows} rowKey={rowParam} base="/app/history" cardLast4={account.card?.last4 ?? null} /> : null}
     </section>
   );

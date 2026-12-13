@@ -5,10 +5,10 @@ import { AppSidebar } from "@/components/shell/app-sidebar";
 
 const LINKS = [
   { href: "/app", label: "Overview", icon: House },
-  { href: "/app/history", label: "History", icon: ArrowLeftRight },
+  { href: "/app/history", label: "Transactions", icon: ArrowLeftRight },
   { href: "/app/card", label: "Card", icon: CreditCard },
   { href: "/app/incoming", label: "Incoming funds", icon: ArrowDownToLine },
-  { href: "/app/payments", label: "Payments", icon: Send },
+  { href: "/app/payments", label: "Transfers", icon: Send },
 ] as const;
 
 function isActive(pathname: string, href: string): boolean {

@@ -79,7 +79,7 @@ export default async function OverviewPage({ searchParams }: PageProps<"/app">) 
               className="inline-flex h-9 items-center gap-2 rounded-full bg-[#cc4a00] px-4 text-sm font-medium text-white hover:bg-[#b34100]"
             >
               <Send className="size-4" aria-hidden />
-              Send payment
+              Send transfer
             </Link>
           </div>
         </div>
@@ -110,7 +110,7 @@ export default async function OverviewPage({ searchParams }: PageProps<"/app">) 
         <div className="flex items-baseline justify-between">
           <h2 className="text-base font-medium">Recent activity</h2>
           <Link href="/app/history" className="text-sm underline underline-offset-2">
-            All history
+            All transactions
           </Link>
         </div>
         <HistoryTable rows={history.slice(0, 6)} linkBase="/app/history" sheetBase={base} />
@@ -118,7 +118,7 @@ export default async function OverviewPage({ searchParams }: PageProps<"/app">) 
       {sendOpen ? (
         <SendSheet payees={linked.map((a) => ({ id: a.id, label: linkedLabel(a) }))} availableCents={balances.availableCents} closeHref={base} />
       ) : null}
-      {paymentParam ? <PaymentSheet db={db} businessAccountId={account.id} transferId={paymentParam} closeHref={base} /> : null}
+      {paymentParam ? <PaymentSheet db={db} businessAccountId={account.id} paymentRef={paymentParam} closeHref={base} /> : null}
       {rowParam ? <HistoryRowSheet db={db} businessAccountId={account.id} rows={history} rowKey={rowParam} base={base} cardLast4={account.card?.last4 ?? null} /> : null}
     </>
   );
