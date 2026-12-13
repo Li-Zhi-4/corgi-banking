@@ -1,15 +1,12 @@
 "use server";
 
-import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentAccount } from "@/lib/accounts/current";
-import { recordAudit } from "@/lib/audit/record";
 import { requireRole } from "@/lib/auth/session";
-import { type Db, getDb } from "@/lib/db/client";
-import { reconciliationRuns } from "@/lib/db/schema";
+import { getDb } from "@/lib/db/client";
 import { getIncrease } from "@/lib/increase/client";
-import { ReconRunError, runReconciliation } from "@/lib/recon/engine";
+import { runReconciliationForOps } from "@/lib/recon/run-for-ops";
 import { DEFAULT_GRACE_SECONDS } from "@/lib/recon/types";
 
 /**
@@ -29,36 +26,11 @@ export async function runReconciliationAction(_prev: RunReconState, form: FormDa
 
   let runId: number;
   try {
-    const result = await runReconciliation({ db, increase: getIncrease() }, { businessAccountId: account.id, triggeredBy: session.userId, graceSeconds });
-    runId = result.runId;
-    await recordAudit(db, {
-      actor: session,
-      action: "ops.recon.run",
-      targetType: "reconciliation_run",
-      targetId: String(runId),
-      before: null,
-      after: { runId, cutoff: await cutoffOf(db, runId), graceSeconds, summary: result.summary },
-    });
+    ({ runId } = await runReconciliationForOps({ db, increase: getIncrease(), actor: session }, { businessAccountId: account.id, graceSeconds }));
   } catch (error) {
-    if (!(error instanceof ReconRunError)) {
-      console.error(JSON.stringify({ msg: "recon_run_failed", error: error instanceof Error ? error.message : String(error) }));
-      return { ok: false, message: "Reconciliation couldn't start. Try again." };
-    }
-    runId = error.runId;
-    await recordAudit(db, {
-      actor: session,
-      action: "ops.recon.run",
-      targetType: "reconciliation_run",
-      targetId: String(runId),
-      before: null,
-      after: { runId, cutoff: error.cutoff.toISOString(), graceSeconds, summary: { error: (error.cause as Error | undefined)?.message ?? error.message } },
-    });
+    console.error(JSON.stringify({ msg: "recon_run_failed", error: error instanceof Error ? error.message : String(error) }));
+    return { ok: false, message: "Reconciliation couldn't start. Try again." };
   }
   revalidatePath("/ops/reconciliation");
   redirect(`/ops/reconciliation/${runId}`);
-}
-
-async function cutoffOf(db: Db, runId: number): Promise<string | null> {
-  const [run] = await db.select({ cutoffAt: reconciliationRuns.cutoffAt }).from(reconciliationRuns).where(eq(reconciliationRuns.id, runId));
-  return run?.cutoffAt.toISOString() ?? null;
 }
