@@ -40,6 +40,12 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
 /** The spike's account, as recorded in the fixtures. */
 export const FAKE_ACCOUNT_ID = "sandbox_account_rcwqe7o9ezrnzt6yt6bn";
 
+export interface FakeListParams {
+  account_id?: string;
+  created_at?: { on_or_before?: string };
+  status?: { in?: string[] };
+}
+
 export class FakeNotFoundError extends Error {
   override name = "NotFoundError";
 }
@@ -66,6 +72,9 @@ export class FakeIncrease implements IncreaseReader {
   protected readonly objects = new Map<string, Json>();
   private readonly staleCopies = new Map<string, Json>();
   private readonly failures = new Map<string, Error>();
+  private listFailure: Error | null = null;
+  /** Added to every balance the fake reports, to make Increase disagree with a correct ledger. */
+  balanceSkew = { current: 0, available: 0 };
   private counter = 0;
   private clock: number;
 
@@ -76,8 +85,14 @@ export class FakeIncrease implements IncreaseReader {
 
   // ---- IncreaseReader ------------------------------------------------------------------------
 
-  readonly transactions = { retrieve: (id: string) => this.read<Transaction>("transaction", id) };
-  readonly pendingTransactions = { retrieve: (id: string) => this.read<PendingTransaction>("pending_transaction", id) };
+  readonly transactions = {
+    retrieve: (id: string) => this.read<Transaction>("transaction", id),
+    list: (params: FakeListParams) => this.listObjects<Transaction>("transaction", params),
+  };
+  readonly pendingTransactions = {
+    retrieve: (id: string) => this.read<PendingTransaction>("pending_transaction", id),
+    list: (params: FakeListParams) => this.listObjects<PendingTransaction>("pending_transaction", params),
+  };
   readonly achTransfers = { retrieve: (id: string) => this.read<ACHTransfer>("ach_transfer", id) };
   readonly inboundACHTransfers = { retrieve: (id: string) => this.read<InboundACHTransfer>("inbound_ach_transfer", id) };
   readonly cardPayments = { retrieve: (id: string) => this.read<CardPayment>("card_payment", id) };
@@ -85,6 +100,14 @@ export class FakeIncrease implements IncreaseReader {
     retrieve: (id: string) => this.read<DeclinedTransaction>("declined_transaction", id),
   };
   readonly events = { list: (params?: EventListParams) => this.listEvents(params) };
+
+  /** The balance endpoint, for reconciliation. FakeSandbox replaces this with its own. */
+  readonly accounts = {
+    balance: async (accountId: string, params?: { at_time?: string }) => {
+      await Promise.resolve();
+      return this.balanceAt(accountId, params?.at_time);
+    },
+  };
 
   protected async read<T>(kind: string, id: string): Promise<T> {
     await Promise.resolve(); // yield, like a network call
@@ -112,6 +135,53 @@ export class FakeIncrease implements IncreaseReader {
       await Promise.resolve();
       yield clone(event) as unknown as Event;
     }
+  }
+
+  /**
+   * Lists like Increase's list endpoints: filtered by `account_id`, `created_at.on_or_before` and
+   * `status.in`. As at Increase, Pending Transactions default to `pending` only.
+   */
+  private async *listObjects<T>(kind: "transaction" | "pending_transaction", params: FakeListParams): AsyncGenerator<T> {
+    await Promise.resolve();
+    if (this.listFailure) {
+      const failure = this.listFailure;
+      this.listFailure = null;
+      throw failure;
+    }
+    const before = params.created_at?.on_or_before ? Date.parse(params.created_at.on_or_before) : Infinity;
+    const statuses = kind === "pending_transaction" ? (params.status?.in ?? ["pending"]) : null;
+    const selected = [...this.objects.values()].filter(
+      (o) =>
+        o.type === kind &&
+        (!params.account_id || o.account_id === params.account_id) &&
+        Date.parse(o.created_at) <= before &&
+        (!statuses || statuses.includes(o.status)),
+    );
+    for (const object of selected) {
+      await Promise.resolve();
+      yield clone(object) as T;
+    }
+  }
+
+  /**
+   * Increase's balance rule (SPIKE Q9): current = Σ Transactions created by `at_time`; available =
+   * that + the held amounts of holds pending *now* (a past available isn't historical). Plus any skew.
+   */
+  balanceAt(accountId: string, atTime?: string): { current_balance: number; available_balance: number } {
+    const until = atTime ? Date.parse(atTime) : Infinity;
+    let current = 0;
+    let held = 0;
+    for (const object of this.objects.values()) {
+      if (object.account_id !== accountId || Date.parse(object.created_at) > until) continue;
+      if (object.type === "transaction") current += object.amount;
+      if (object.type === "pending_transaction" && object.status === "pending" && object.held_amount < 0) held += object.held_amount;
+    }
+    return { current_balance: current + this.balanceSkew.current, available_balance: current + held + this.balanceSkew.available };
+  }
+
+  /** The next list call throws. */
+  failNextList(error = new Error("503: Increase is unavailable")): void {
+    this.listFailure = error;
   }
 
   // ---- Test controls -------------------------------------------------------------------------
