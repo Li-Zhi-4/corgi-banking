@@ -128,3 +128,8 @@
     @apply font-sans;
   }
 }
+/* Amounts in table cells are monospaced so a column's digits line up. Elsewhere (stat cards,
+   sentences) they stay in the body font. */
+td [data-money] {
+  font-family: var(--font-mono);
+}

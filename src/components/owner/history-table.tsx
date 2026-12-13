@@ -17,7 +17,9 @@ export function RowAmount({ row }: { row: HistoryRow }) {
   if (row.notInLedgerCents !== null) {
     return <Money cents={row.notInLedgerCents} signed className="text-muted-foreground line-through decoration-1" />;
   }
-  if (row.kind === "card" && row.status === "Hold") return <Money cents={row.heldCents} />;
+  // Held money hasn't left the ledger yet, so show what's held: a card authorization, or a payment
+  // that hasn't been sent (Increase holds it from available until it posts).
+  if (row.status === "Hold") return <Money cents={row.heldCents} />;
   if (row.status === "Released") return <span className="text-muted-foreground">—</span>;
   return <Money cents={row.postedCents} signed />;
 }
@@ -31,6 +33,7 @@ export function RowDetail({ row, href }: { row: HistoryRow; href: (key: string) 
         Pending · expected <LocalTime iso={row.expectedAt} /> · not available yet
       </>,
     );
+  if (row.kind === "ach_out" && row.status === "Hold") parts.push("Pending · held from available until it settles");
   if (row.kind === "card" && row.status === "Hold") {
     parts.push(
       <>
@@ -130,6 +133,7 @@ export function HistoryTable({ rows, linkBase = "", sheetBase }: { rows: History
               ) : (
                 description
               )}
+              {row.secondary ? <div className="text-xs font-normal text-muted-foreground">{row.secondary}</div> : null}
             </TableCell>
             <TableCell>
               <span className="flex flex-wrap gap-1">

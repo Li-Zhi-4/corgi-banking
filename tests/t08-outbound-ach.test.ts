@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { getCurrentAccount } from "@/lib/accounts/current";
 import { auditLog, businessAccounts, externalAccounts, journalEntries, outboundPayments } from "@/lib/db/schema";
 import { ingestEvent } from "@/lib/increase/ingest";
+import { getHistory } from "@/lib/activity/history";
 import { getBalances } from "@/lib/ledger/balances";
 import { getLinkedAccounts, linkBank, linkedLabel } from "@/lib/payments/link-bank";
 import { getPayment, getPaymentJournals, paymentTimeline } from "@/lib/payments/read";
@@ -313,5 +314,37 @@ describe("outbound ACH status converges with the transfer, in either event order
     for (const event of created.events) await ingestEvent({ db: e.db.db, increase: e.increase }, { event, source: "increase_push" });
     expect(await paymentRow(e, row.id)).toMatchObject({ status: "pending", increaseAchTransferId: created.transferId });
     expect(await balances(e)).toEqual({ ledger: 50000, available: 38000 });
+  });
+});
+
+describe("outbound payments in History", () => {
+  const env = useSandboxEnv();
+
+  it("names the payee, the account it left and the memo, not Increase's statement text", async () => {
+    const e = env();
+    const payee = await ready(e);
+    const sent = await send(e, payee);
+    const account = await getCurrentAccount(e.db.db);
+    const row = (await getHistory(e.db.db, account!.id)).find((r) => r.kind === "ach_out");
+
+    expect(row).toMatchObject({
+      description: "Transfer to First Platypus Bank ••0000",
+      secondary: `From checking ••${account!.accountNumberLast4} · “Invoice 42”`,
+    });
+
+    await achNetwork(e.deps, { paymentId: sent.paymentId, step: "submit" });
+    await achNetwork(e.deps, { paymentId: sent.paymentId, step: "settle" });
+    const posted = (await getHistory(e.db.db, account!.id)).find((r) => r.kind === "ach_out");
+    expect(posted).toMatchObject({ description: "Transfer to First Platypus Bank ••0000", status: "Posted", postedCents: -12000 });
+  });
+
+  it("while pending it is a Hold of the payment's amount, not $0.00", async () => {
+    const e = env();
+    const payee = await ready(e);
+    await send(e, payee, 400);
+    const account = await getCurrentAccount(e.db.db);
+    const row = (await getHistory(e.db.db, account!.id)).find((r) => r.kind === "ach_out");
+    // RowAmount shows heldCents for any row on hold.
+    expect(row).toMatchObject({ status: "Hold", heldCents: -400, postedCents: 0 });
   });
 });

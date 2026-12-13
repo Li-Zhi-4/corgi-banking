@@ -3,7 +3,8 @@ import { formatCents } from "@/lib/money";
 
 /**
  * Every amount on screen goes through here: integer cents formatted by `formatCents`, with a
- * typographic minus. `signed` adds a + to money coming in.
+ * typographic minus. `signed` adds a + to money coming in. Inside a table cell, amounts use the
+ * mono font (globals.css, `td [data-money]`) so the column's digits line up.
  */
 export function Money({
   cents,
@@ -15,5 +16,9 @@ export function Money({
   className?: string;
 }) {
   const text = signed && cents > 0 ? `+${formatCents(cents)}` : formatCents(cents);
-  return <span className={cn("tabular-nums whitespace-nowrap", className)}>{text}</span>;
+  return (
+    <span data-money="" className={cn("tabular-nums whitespace-nowrap", className)}>
+      {text}
+    </span>
+  );
 }

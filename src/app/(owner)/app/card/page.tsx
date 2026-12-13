@@ -1,17 +1,23 @@
 import { redirect } from "next/navigation";
-import { CardTimeline } from "@/components/owner/card-timeline";
+import { HistoryTable } from "@/components/owner/history-table";
+import { HistoryRowSheet } from "@/components/owner/row-sheet";
 import { StatusPill } from "@/components/owner/status-pill";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getCardTimelines } from "@/lib/activity/card-timeline";
+import { getHistory, type HistoryKind } from "@/lib/activity/history";
 import { loadOwner } from "@/lib/owner/load";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export default async function CardPage() {
+/** The History rows that are the card's: purchases, their refunds, and declined authorizations. */
+const CARD_KINDS: HistoryKind[] = ["card", "refund", "declined"];
+
+export default async function CardPage({ searchParams }: PageProps<"/app/card">) {
+  const query = await searchParams;
+  const rowParam = typeof query.row === "string" ? query.row : null;
   const { db, account } = await loadOwner();
   if (!account) redirect("/app");
-  const timelines = await getCardTimelines(db, account.id);
+  const rows = (await getHistory(db, account.id)).filter((r) => CARD_KINDS.includes(r.kind));
   const card = account.card;
   return (
     <>
@@ -29,16 +35,19 @@ export default async function CardPage() {
         <div className="grid gap-1">
           <h1 className="text-xl font-semibold">Card payments</h1>
           <p className="text-sm text-muted-foreground">
-            Each payment from authorization to settlement, with any hold released and any refund. Every amount is from the
-            ledger.
+            One row per card payment, from authorization to settlement, with any hold released and any refund. Click a row
+            for each step. Every amount is from the ledger.
           </p>
         </div>
-        {timelines.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No card payments yet.</p>
         ) : (
-          timelines.map((t) => <CardTimeline key={t.key} timeline={t} />)
+          <HistoryTable rows={rows} sheetBase="/app/card" />
         )}
       </section>
+      {rowParam ? (
+        <HistoryRowSheet db={db} businessAccountId={account.id} rows={rows} rowKey={rowParam} base="/app/card" cardLast4={card?.last4 ?? null} />
+      ) : null}
     </>
   );
 }

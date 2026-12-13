@@ -16,6 +16,10 @@ import { keyedJournalsCte } from "./journals";
  *
  * - A card authorization and its settlements are one row: "Hold −$80" while it's held, then
  *   "Posted −$65 (hold of $80 released)" once it settles. A refund is its own row, linked both ways.
+ * - Each row says, in plain words, where the money came from or went to: an outbound payment is
+ *   "Transfer to Tartan Bank ••0000" from our own payment record (Increase's description for it is
+ *   the bank-statement text we sent, "CORGI COFFEE CO CORGI COFFEE CO"), with the account it
+ *   left and the memo on a second line; a card row names the debit card.
  * - Every figure is a sum of ledger lines, done in SQL. Rows that aren't in the ledger at all
  *   (a declined authorization, an inbound ACH that hasn't been accepted) carry Increase's amount in
  *   `notInLedgerCents` and are shown as having no balance effect.
@@ -28,6 +32,8 @@ export interface HistoryRow {
   key: string;
   kind: HistoryKind;
   description: string;
+  /** A second line under the description: which account or card, and a payment's memo. */
+  secondary: string | null;
   startedAt: string;
   lastActivityAt: string;
   /** Status shown first. */
@@ -120,6 +126,44 @@ export async function getHistory(exec: Executor, businessAccountId: string): Pro
   const rows: HistoryRow[] = movements.map((raw) => buildRow(raw as unknown as MovementRow));
   const keys = new Set(rows.map((r) => r.key));
 
+  // Who and where, for the description column: our own payment records (payee and memo), the
+  // account's number and the card's last 4.
+  const [where] = await exec.execute<Record<string, unknown>>(sql`
+    select b.account_number_last4,
+           (select c.last4 from cards c where c.business_account_id = b.id and c.last4 is not null
+             limit 1) as card_last4
+      from business_accounts b
+     where b.id = ${businessAccountId}`);
+  const checking = where?.account_number_last4 ? `checking ••${String(where.account_number_last4)}` : "checking";
+  const card = where?.card_last4 ? `debit card ••${String(where.card_last4)}` : "debit card";
+  const payments = await exec.execute<Record<string, unknown>>(sql`
+    select p.increase_ach_transfer_id as transfer_id, p.memo,
+           coalesce(x.institution_name, x.holder_name) as payee, x.mask
+      from outbound_payments p
+      join external_accounts x on x.id = p.external_account_id
+     where p.business_account_id = ${businessAccountId}
+       and p.increase_ach_transfer_id is not null`);
+  const paymentByTransfer = new Map(payments.map((r) => [String(r.transfer_id), r]));
+  for (const row of rows) {
+    if (row.kind === "ach_out") {
+      const payment = paymentByTransfer.get(row.key.slice("ach:".length));
+      if (payment) {
+        const payee = `${toNullableString(payment.payee) ?? "linked bank"}${payment.mask ? ` ••${String(payment.mask)}` : ""}`;
+        const memo = toNullableString(payment.memo);
+        row.description = `Transfer to ${payee}`;
+        row.secondary = `From ${checking}${memo ? ` · “${memo}”` : ""}`;
+      } else {
+        row.secondary = `From ${checking}`;
+      }
+    } else if (row.kind === "card") {
+      row.secondary = capitalize(card);
+    } else if (row.kind === "refund") {
+      row.secondary = capitalize(card);
+    } else if (row.kind === "inbound_ach") {
+      row.secondary = `Into ${checking}`;
+    }
+  }
+
   // Money that isn't in the ledger: inbound ACH not yet accepted, and declined authorizations.
   const mirrors = await exec.execute<Record<string, unknown>>(sql`
     select object_type, external_id, status, amount_cents, external_created_at,
@@ -140,6 +184,7 @@ export async function getHistory(exec: Executor, businessAccountId: string): Pro
       key,
       kind: declined ? "declined" : "inbound_ach",
       description: toNullableString(m.description) ?? (declined ? "Declined authorization" : "Inbound ACH"),
+      secondary: declined ? capitalize(card) : `Into ${checking}`,
       startedAt: at,
       lastActivityAt: at,
       status: declined ? "Declined" : "Incoming",
@@ -162,6 +207,8 @@ export async function getHistory(exec: Executor, businessAccountId: string): Pro
 
   return rows.sort((a, b) => (a.startedAt === b.startedAt ? b.key.localeCompare(a.key) : b.startedAt.localeCompare(a.startedAt)));
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function kindOf(key: string): HistoryKind {
   if (key.startsWith("card:")) return "card";
@@ -201,6 +248,7 @@ function buildRow(m: MovementRow): HistoryRow {
     key: m.movement_key,
     kind,
     description: m.description ?? "Ledger entry",
+    secondary: null,
     startedAt: toIso(m.started_at),
     lastActivityAt: toIso(m.last_at),
     status,

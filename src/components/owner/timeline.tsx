@@ -7,14 +7,16 @@ import { cn } from "@/lib/utils";
  *  - done:     white with a grey ring, earlier steps
  *  - upcoming: white with an orange ring, still to come
  *  - failed:   filled red
+ *  - fallback: a dashed orange ring, what happens only if nothing else does (a hold's expiry)
  */
-export type DotState = "latest" | "done" | "upcoming" | "failed";
+export type DotState = "latest" | "done" | "upcoming" | "failed" | "fallback";
 
 const DOT: Record<DotState, string> = {
   latest: "border-[#cc4a00] bg-[#cc4a00]",
   done: "border-[#9ca0a6] bg-white",
   upcoming: "border-[#cc4a00] bg-white",
   failed: "border-[#b91c1c] bg-[#b91c1c]",
+  fallback: "border-dashed border-[#cc4a00] bg-white",
 };
 
 /** A vertical timeline: dots joined by a thin grey line. */
@@ -45,7 +47,7 @@ export function TimelineItem({
       </div>
       <div className={cn("grid min-w-0 flex-1 gap-0.5", last ? "" : "pb-4")}>
         <div className="flex items-baseline gap-2">
-          <span className={cn("text-sm font-medium", state === "upcoming" && "text-[#4e4e4e]", state === "failed" && "text-[#b91c1c]")}>
+          <span className={cn("text-sm font-medium", (state === "upcoming" || state === "fallback") && "text-[#4e4e4e]", state === "failed" && "text-[#b91c1c]")}>
             {title}
           </span>
           {at ? <span className="ml-auto whitespace-nowrap text-xs text-muted-foreground tabular-nums">{at}</span> : null}

@@ -69,7 +69,17 @@ export async function RowSheet({
   const kind = `${KIND_LABEL[row.kind]}${onCard ? ` · card ••${cardLast4}` : ""}`;
   const href = (key: string) => `${sheetBase}${sheetBase.includes("?") ? "&" : "?"}row=${encodeURIComponent(key)}`;
 
-  const steps: { key: string; title: string; text: string | null; at: string | null; amounts?: React.ReactNode; upcoming?: boolean; failed?: boolean }[] =
+  const steps: {
+    key: string;
+    title: string;
+    text: string | null;
+    at: string | null;
+    dateOnly?: boolean;
+    amounts?: React.ReactNode;
+    upcoming?: boolean;
+    fallback?: boolean;
+    failed?: boolean;
+  }[] =
     journals.map((j) => ({
       key: `j${j.id}`,
       title: STEP_LABEL[j.kind] ?? j.kind,
@@ -98,7 +108,33 @@ export async function RowSheet({
     steps.push({ key: "incoming", title: "Deposit on its way", text: "Increase has it but hasn't accepted it yet, so it isn't spendable.", at: row.startedAt });
     steps.push({ key: "expected", title: "Expected to arrive", text: "It joins the ledger and becomes available then.", at: row.expectedAt, upcoming: true });
   }
-  const latest = steps.findLastIndex((step) => !step.upcoming);
+  // A card hold that hasn't settled: what happens next is up to the merchant, so we don't guess
+  // which. The one thing we do know is the fallback: if nothing happens, the hold expires.
+  if (row.kind === "card" && row.status === "Hold") {
+    steps.push({
+      key: "waiting",
+      title: "Waiting for the merchant",
+      text: "They'll settle it (the final amount can differ, e.g. with a tip) or cancel it.",
+      at: null,
+      upcoming: true,
+    });
+    if (row.holdExpiresAt) {
+      steps.push({
+        key: "expires",
+        title: "Expires if nothing happens",
+        text: "Increase releases the hold and the money is available again.",
+        at: row.holdExpiresAt,
+        dateOnly: true,
+        amounts: (
+          <>
+            <Money cents={-row.heldCents} /> back to available
+          </>
+        ),
+        fallback: true,
+      });
+    }
+  }
+  const latest = steps.findLastIndex((step) => !step.upcoming && !step.fallback);
 
   return (
     <Sheet kind={kind} title={row.description} closeHref={closeHref}>
@@ -124,9 +160,9 @@ export async function RowSheet({
           {steps.map((step, i) => (
             <TimelineItem
               key={step.key}
-              state={step.upcoming ? "upcoming" : step.failed ? "failed" : i === latest ? "latest" : "done"}
+              state={step.fallback ? "fallback" : step.upcoming ? "upcoming" : step.failed ? "failed" : i === latest ? "latest" : "done"}
               title={step.title}
-              at={step.at ? <LocalTime iso={step.at} /> : null}
+              at={step.at ? <LocalTime iso={step.at} dateOnly={step.dateOnly} /> : null}
               last={i === steps.length - 1}
             >
               {step.text ? <span className="text-[13px] text-[#4e4e4e]">{step.text}</span> : null}
