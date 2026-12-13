@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { type PlaidLinkOnSuccessMetadata, usePlaidLink } from "react-plaid-link";
@@ -11,7 +12,15 @@ import { Button } from "@/components/ui/button";
  * straight back to the server, which exchanges it. The access token never reaches the browser.
  * Sandbox sign-in: user_good / pass_good.
  */
-export function LinkBankButton({ label = "Link bank with Plaid" }: { label?: string }) {
+/** The secondary page-action pill (next to Send transfer). */
+const ACTION_PILL =
+  "inline-flex h-9 items-center gap-2 rounded-full border border-[#e4e4e7] bg-white px-4 text-sm font-medium text-[#191919] hover:bg-[#f7f7f8] disabled:opacity-60";
+
+/**
+ * Starts Plaid Link and links the account the owner picks. Shared by the Link bank button and the
+ * Add recipient menu.
+ */
+export function useLinkBank() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,6 +61,33 @@ export function LinkBankButton({ label = "Link bank with Plaid" }: { label?: str
       setMessage({ ok: false, text: result.message });
       setBusy(false);
     }
+  }
+
+  return { start, busy, message };
+}
+
+export function LinkBankButton({ label = "Link bank with Plaid", variant = "default" }: { label?: string; variant?: "default" | "action" }) {
+  const { start, busy, message } = useLinkBank();
+
+  if (variant === "action") {
+    return (
+      <div className="grid justify-items-start gap-1">
+        <button
+          type="button"
+          onClick={start}
+          disabled={busy}
+          className={ACTION_PILL}
+        >
+          <Plus className="size-4" aria-hidden />
+          {busy ? "Linking…" : label}
+        </button>
+        {message ? (
+          <p role="status" className={message.ok ? "text-xs" : "text-xs text-destructive"}>
+            {message.text}
+          </p>
+        ) : null}
+      </div>
+    );
   }
 
   return (

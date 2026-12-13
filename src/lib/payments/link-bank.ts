@@ -49,6 +49,8 @@ export interface LinkedAccount {
   holderName: string | null;
   increaseExternalAccountId: string;
   createdAt: Date;
+  /** Linked through Plaid (the owner's own account) or added by hand (someone else's). */
+  source: "plaid" | "manual";
 }
 
 export type LinkResult = { ok: true; message: string; linked: LinkedAccount } | { ok: false; message: string };
@@ -82,15 +84,21 @@ export async function getLinkedAccounts(exec: Executor, businessAccountId: strin
       holderName: externalAccounts.holderName,
       increaseExternalAccountId: externalAccounts.increaseExternalAccountId,
       createdAt: externalAccounts.createdAt,
+      plaidItemId: externalAccounts.plaidItemId,
     })
     .from(externalAccounts)
     .where(and(eq(externalAccounts.businessAccountId, businessAccountId), isNotNull(externalAccounts.increaseExternalAccountId)))
     .orderBy(desc(externalAccounts.createdAt));
-  return rows.map((r) => ({ ...r, increaseExternalAccountId: r.increaseExternalAccountId! }));
+  return rows.map(({ plaidItemId, ...r }) => ({
+    ...r,
+    increaseExternalAccountId: r.increaseExternalAccountId!,
+    source: plaidItemId ? ("plaid" as const) : ("manual" as const),
+  }));
 }
 
-export function linkedLabel(account: Pick<LinkedAccount, "institutionName" | "mask">): string {
-  return `${account.institutionName ?? "Linked bank"} ••${account.mask ?? "????"}`;
+/** "Tartan Bank ••0000" for a Plaid-linked account; the recipient's name for one added by hand. */
+export function linkedLabel(account: Pick<LinkedAccount, "institutionName" | "mask"> & { holderName?: string | null }): string {
+  return `${account.institutionName ?? account.holderName ?? "Linked bank"} ••${account.mask ?? "????"}`;
 }
 
 /**
@@ -175,6 +183,7 @@ export async function linkBank(deps: LinkDeps, input: { publicToken: string; pla
     holderName: account.name,
     increaseExternalAccountId: externalAccountId,
     createdAt: row.createdAt,
+    source: "plaid",
   };
   return { ok: true, message: `Linked ${linkedLabel(linked)}.`, linked };
 }

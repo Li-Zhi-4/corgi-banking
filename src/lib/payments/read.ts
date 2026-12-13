@@ -19,7 +19,7 @@ export interface PaymentRow {
   submittedAt: Date | null;
   settledAt: Date | null;
   returnedAt: Date | null;
-  payee: { institutionName: string | null; mask: string | null };
+  payee: { id: string; holderName: string | null; institutionName: string | null; mask: string | null };
 }
 
 const columns = {
@@ -34,6 +34,8 @@ const columns = {
   submittedAt: outboundPayments.submittedAt,
   settledAt: outboundPayments.settledAt,
   returnedAt: outboundPayments.returnedAt,
+  payeeId: externalAccounts.id,
+  holderName: externalAccounts.holderName,
   institutionName: externalAccounts.institutionName,
   mask: externalAccounts.mask,
 };
@@ -53,7 +55,7 @@ function toRow(r: Selected): PaymentRow {
     submittedAt: r.submittedAt as Date | null,
     settledAt: r.settledAt as Date | null,
     returnedAt: r.returnedAt as Date | null,
-    payee: { institutionName: r.institutionName as string | null, mask: r.mask as string | null },
+    payee: { id: r.payeeId as string, holderName: r.holderName as string | null, institutionName: r.institutionName as string | null, mask: r.mask as string | null },
   };
 }
 

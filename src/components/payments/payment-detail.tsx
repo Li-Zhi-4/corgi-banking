@@ -5,7 +5,7 @@ import { PaymentStatusBadge } from "@/components/payments/payment-status";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Db } from "@/lib/db/client";
 import { linkedLabel } from "@/lib/payments/link-bank";
-import { type PaymentJournal, type PaymentRow, type TimelineState, getPaymentByTransferId, getPaymentJournals, paymentTimeline } from "@/lib/payments/read";
+import { type PaymentJournal, type PaymentRow, type TimelineState, getPayment, getPaymentByTransferId, getPaymentJournals, paymentTimeline, returnReasonLabel } from "@/lib/payments/read";
 import { type DotState, Timeline, TimelineItem } from "@/components/owner/timeline";
 
 
@@ -97,16 +97,20 @@ export function PaymentEffectTable({ journals, compact = false }: { journals: Pa
 }
 
 /**
- * The sheet for one outbound payment, opened from a History or Recent activity row
- * (`?payment=<Increase ACH transfer ID>`). Renders nothing if the ID isn't one of this account's.
+ * The sheet for one transfer (`?payment=`), opened from Transactions, Recent activity or the
+ * Transfers table. `paymentRef` is our payment ID or Increase's ACH transfer ID: a transfer that
+ * failed before reaching Increase has only ours.
  */
-export async function PaymentSheet({ db, businessAccountId, transferId, closeHref }: { db: Db; businessAccountId: string; transferId: string; closeHref: string }) {
-  const payment = await getPaymentByTransferId(db, businessAccountId, transferId);
+export async function PaymentSheet({ db, businessAccountId, paymentRef, closeHref }: { db: Db; businessAccountId: string; paymentRef: string; closeHref: string }) {
+  const payment = /^[0-9a-f-]{36}$/i.test(paymentRef)
+    ? await getPayment(db, businessAccountId, paymentRef)
+    : await getPaymentByTransferId(db, businessAccountId, paymentRef);
   if (!payment) return null;
-  const journals = await getPaymentJournals(db, businessAccountId, transferId);
+  const transferId = payment.increaseAchTransferId;
+  const journals = transferId ? await getPaymentJournals(db, businessAccountId, transferId) : [];
 
   return (
-    <Sheet kind={`ACH payment · to ${linkedLabel(payment.payee)}`} title={payment.memo ? `“${payment.memo}”` : "Outbound payment"} closeHref={closeHref}>
+    <Sheet kind={`Transfer · to ${linkedLabel(payment.payee)}`} title={payment.memo ? `“${payment.memo}”` : "Transfer"} closeHref={closeHref}>
       <SheetSection className="grid gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[32px] font-medium leading-tight tracking-tight tabular-nums">
@@ -114,11 +118,17 @@ export async function PaymentSheet({ db, businessAccountId, transferId, closeHre
           </span>
           <PaymentStatusBadge status={payment.status} submitted={payment.submittedAt !== null} />
         </div>
-        <code className="break-all font-mono text-xs text-muted-foreground">{transferId}</code>
+        {payment.status === "returned" ? <p className="text-sm text-[#b91c1c]">Returned: {returnReasonLabel(payment.returnReasonCode)}</p> : null}
+        {transferId ? (
+          <code className="break-all font-mono text-xs text-muted-foreground">{transferId}</code>
+        ) : (
+          <p className="text-xs text-muted-foreground">Never reached the bank.</p>
+        )}
       </SheetSection>
       <SheetSection className="grid gap-4">
         <h3 className="text-sm font-medium text-[#30313d]">What happened</h3>
         <PaymentTimeline payment={payment} />
+        <p className="text-xs text-muted-foreground">Sandbox: move it along with Sandbox controls → ACH network.</p>
       </SheetSection>
       <SheetSection className="grid gap-3">
         <h3 className="text-sm font-medium text-[#30313d]">Effect on your balances</h3>

@@ -18,10 +18,24 @@ interface Payee {
  * balance after the payment. `idempotencyKey` was made on the server when the page rendered and
  * travels in a hidden field, so submitting this form twice sends one payment.
  */
-export function SendPaymentForm({ payees, availableCents, idempotencyKey }: { payees: Payee[]; availableCents: number; idempotencyKey: string }) {
+export function SendPaymentForm({
+  payees,
+  availableCents,
+  idempotencyKey,
+  defaultPayeeId,
+  returnTo,
+}: {
+  payees: Payee[];
+  availableCents: number;
+  idempotencyKey: string;
+  /** Pre-selects Pay to, e.g. when opened from a row in the Recipients table. */
+  defaultPayeeId?: string;
+  /** The page to land on after sending, where the new transfer's sheet opens. */
+  returnTo?: string;
+}) {
   const ids = { amount: useId(), payee: useId(), memo: useId() };
   const [amount, setAmount] = useState("120.00");
-  const [payeeId, setPayeeId] = useState(payees[0]?.id ?? "");
+  const [payeeId, setPayeeId] = useState(payees.find((p) => p.id === defaultPayeeId)?.id ?? payees[0]?.id ?? "");
   const [memo, setMemo] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +57,7 @@ export function SendPaymentForm({ payees, availableCents, idempotencyKey }: { pa
     return (
       <form action={action} className="grid gap-4">
         <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
+        {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
         <input type="hidden" name="amount" value={amount} />
         <input type="hidden" name="externalAccountId" value={payee.id} />
         <input type="hidden" name="memo" value={memo} />
@@ -118,7 +133,7 @@ export function SendPaymentForm({ payees, availableCents, idempotencyKey }: { pa
         </p>
       ) : null}
       <div>
-        <Button type="submit">Review payment</Button>
+        <Button type="submit">Review transfer</Button>
       </div>
     </form>
   );
