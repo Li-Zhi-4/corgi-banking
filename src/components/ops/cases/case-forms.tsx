@@ -10,6 +10,7 @@ import {
   rejectAdjustmentAction,
   resyncDiscrepancyAction,
 } from "@/app/actions/discrepancies";
+import { PRIMARY_ACTION } from "@/components/ops/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -117,7 +118,7 @@ export function ProposeAdjustmentForm({
         <Label htmlFor="adj-reason">Reason (required)</Label>
         <textarea id="adj-reason" name="reason" required maxLength={1000} className={textareaClass} placeholder="What's wrong and why this corrects it." />
       </div>
-      <Button type="submit" disabled={pending} className="justify-self-start">
+      <Button type="submit" disabled={pending} className={cn("justify-self-start", PRIMARY_ACTION)}>
         {pending ? "Proposing…" : "Propose adjustment"}
       </Button>
       <Result state={state} />
@@ -134,7 +135,7 @@ export function DecideAdjustment({ adjustmentId, ownProposal }: { adjustmentId: 
     return (
       <div className="grid gap-1">
         <div className="flex gap-2">
-          <Button size="sm" disabled>
+          <Button size="sm" disabled className={PRIMARY_ACTION}>
             Approve
           </Button>
           <Button size="sm" variant="outline" disabled>
@@ -150,7 +151,7 @@ export function DecideAdjustment({ adjustmentId, ownProposal }: { adjustmentId: 
       <form action={approve} className="grid gap-1">
         <input type="hidden" name="adjustmentId" value={adjustmentId} />
         <Input name="note" aria-label="Approval note (optional)" placeholder="Note (optional)" maxLength={1000} />
-        <Button type="submit" size="sm" disabled={busy} className="justify-self-start">
+        <Button type="submit" size="sm" disabled={busy} className={cn("justify-self-start", PRIMARY_ACTION)}>
           {approving ? "Approving…" : "Approve"}
         </Button>
         <Result state={approveState} />

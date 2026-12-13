@@ -1,5 +1,4 @@
 import { StatusPill, type StatusTone } from "@/components/owner/status-pill";
-import { cn } from "@/lib/utils";
 
 export { StatusPill, type StatusTone };
 

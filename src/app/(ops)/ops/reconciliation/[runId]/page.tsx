@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CaseStatusBadge } from "@/components/ops/cases/badges";
 import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
 import { PageHeader } from "@/components/ops/page-header";
+import { Section } from "@/components/ops/section";
 import { CheckMark, RESULT_LABELS, ResultBadge, RunStatusBadge } from "@/components/ops/recon/badges";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ops/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
 import { getRun, getRunItems, parseResultFilter } from "@/lib/recon/runs";
 import { IN_FLIGHT_SECONDS, RECON_RESULTS } from "@/lib/recon/types";
@@ -42,7 +43,7 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
   const rerunAfter = new Date(run.startedAt.getTime() + IN_FLIGHT_SECONDS * 1000).toISOString();
 
   return (
-    <div className="grid gap-6">
+    <>
       <PageHeader
         title={`Reconciliation run #${run.id}`}
         description={
@@ -59,33 +60,36 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
       />
 
       {run.error ? (
-        <Card className="border-destructive">
-          <CardHeader>
-            <CardTitle>This run failed</CardTitle>
-            <CardDescription className="font-mono text-xs break-all">{run.error}</CardDescription>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">Nothing was recorded for it. Run again from Reconciliation.</CardContent>
-        </Card>
+        <Section>
+          <Card className="border-destructive">
+            <CardHeader>
+              <CardTitle>This run failed</CardTitle>
+              <CardDescription className="font-mono text-xs break-all">{run.error}</CardDescription>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Nothing was recorded for it. Run again from Reconciliation.</CardContent>
+          </Card>
+        </Section>
       ) : null}
 
       {run.summary ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          {TILES.map(([key, label]) => (
-            <Card key={key} size="sm">
-              <CardHeader>
-                <CardDescription>{label}</CardDescription>
-                <CardTitle className={cn("text-2xl tabular-nums", key !== "matched" && key !== "timing" && run.summary![key] > 0 && "text-destructive")}>
-                  {run.summary![key]}
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          ))}
-        </div>
+        <Section>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+            {TILES.map(([key, label]) => (
+              <Card key={key} size="sm">
+                <CardHeader>
+                  <CardDescription>{label}</CardDescription>
+                  <CardTitle className={cn("text-2xl tabular-nums", key !== "matched" && key !== "timing" && run.summary![key] > 0 && "text-[#b91c1c]")}>
+                    {run.summary![key]}
+                  </CardTitle>
+                </CardHeader>
+              </Card>
+            ))}
+          </div>
+        </Section>
       ) : null}
 
       {run.summary ? (
-        <section className="grid gap-2">
-          <h2 className="text-sm font-medium">Balance check</h2>
+        <Section title="Balance check">
           <Table>
             <TableHeader>
               <TableRow>
@@ -118,12 +122,11 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
               A balance difference opens its own case only when every item matched; otherwise the items above explain it.
             </p>
           ) : null}
-        </section>
+        </Section>
       ) : null}
 
       {run.status === "completed" ? (
-        <section className="grid gap-2">
-          <h2 className="text-sm font-medium">Items</h2>
+        <Section title="Items">
           {(counts.get("timing") ?? 0) > 0 ? (
             <p className="text-sm text-muted-foreground">
               Timing items are too recent to judge (created after the cutoff, or an event for them is still being processed); run again
@@ -168,7 +171,7 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
                       {item.discrepancyId ? (
                         <Link href={`/ops/discrepancies/${item.discrepancyId}`} className="inline-flex items-center gap-1 underline underline-offset-2">
                           {item.discrepancyType === "unmapped" ? "Unmapped" : "Open case"}
-                          {item.discrepancyStatus ? <Badge variant="outline">{item.discrepancyStatus}</Badge> : null}
+                          {item.discrepancyStatus ? <CaseStatusBadge status={item.discrepancyStatus} /> : null}
                         </Link>
                       ) : (
                         "—"
@@ -179,9 +182,9 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
               </TableBody>
             </Table>
           )}
-        </section>
+        </Section>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -207,7 +210,7 @@ function FilterLink({ href, active, label }: { href: string; active: boolean; la
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={cn("rounded-md border px-2 py-0.5", active ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground")}
+      className={cn("rounded-full border border-[#eceff2] px-2.5 py-0.5", active ? "border-[#d4d4d8] bg-[#f2f3f5] font-medium" : "text-muted-foreground hover:bg-[#f7f8f9] hover:text-foreground")}
     >
       {label}
     </Link>
