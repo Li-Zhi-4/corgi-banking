@@ -78,7 +78,7 @@ Before starting a new build block (PLAN §F), say which block you're starting an
 
 ## Commands
 
-`pnpm dev` · `pnpm build` · `pnpm lint` · `pnpm typecheck` · `pnpm test` · `pnpm db:generate` · `pnpm db:migrate` · `pnpm db:migrate:test` · `pnpm spike`
+`pnpm dev` · `pnpm dev:local` (next dev against local Docker `corgi_test`, with the stand-in owner) · `pnpm build` · `pnpm lint` · `pnpm typecheck` · `pnpm test` · `pnpm db:generate` · `pnpm db:migrate` · `pnpm db:migrate:test` · `pnpm spike`
 
 ## Layout
 

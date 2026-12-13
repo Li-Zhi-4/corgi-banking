@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:local": "DATABASE_URL=postgresql://postgres:postgres@localhost:54329/corgi_test next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
