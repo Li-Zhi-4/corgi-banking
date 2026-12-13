@@ -1,21 +1,462 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AdjustmentStatusBadge, CaseStatusBadge, ResolutionBadge, TypeBadge, typeLabel } from "@/components/ops/cases/badges";
+import { AssignToSelfButton, MarkExplainedForm, ProposeAdjustmentForm } from "@/components/ops/cases/case-forms";
+import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
+import { JsonView } from "@/components/ops/json-view";
 import { PageHeader } from "@/components/ops/page-header";
+import { LocalTime } from "@/components/owner/local-time";
+import { Money } from "@/components/owner/money";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { getIncrease } from "@/lib/increase/client";
+import { centsToInputValue } from "@/lib/money";
 import { loadOps } from "@/lib/ops/load";
+import { adjustmentAccountFor, getDeliveryHistory, getDiscrepancyDetail, unitIdOf } from "@/lib/recon/cases";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-/** Placeholder: P5 replaces this page. */
+type Live = { ok: true; object: Record<string, unknown> } | { ok: false; message: string };
+
+/** Increase's side, fetched now: the source of truth, not our mirror. Errors are shown, not thrown. */
+async function fetchLive(objectType: string | null, externalId: string | null): Promise<Live | null> {
+  if (!externalId || (objectType !== "transaction" && objectType !== "pending_transaction")) return null;
+  try {
+    const increase = getIncrease();
+    const object =
+      objectType === "transaction" ? await increase.transactions.retrieve(externalId) : await increase.pendingTransactions.retrieve(externalId);
+    return { ok: true, object: object as unknown as Record<string, unknown> };
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    const text = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: `${status ? `HTTP ${status}: ` : ""}${text}`.slice(0, 300) };
+  }
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+}
+
 export default async function DiscrepancyPage({ params }: PageProps<"/ops/discrepancies/[id]">) {
-  await loadOps();
+  const { db, session } = await loadOps();
   const { id } = await params;
+  const detail = await getDiscrepancyDetail(db, id);
+  if (!detail) notFound();
+
+  const live = await fetchLive(detail.objectType, detail.externalId);
+  // Without a mirror (e.g. every event was dropped) the live copy still says which purchase or
+  // transfer the object belongs to, so its events join the delivery history.
+  let events = detail.events;
+  const liveUnit = live?.ok ? unitIdOf(detail.objectType, live.object) : null;
+  if (liveUnit && !detail.historyObjectIds.includes(liveUnit.id)) {
+    events = await getDeliveryHistory(db, [...detail.historyObjectIds, liveUnit.id]);
+  }
+  const unitRef = detail.unit ? { type: detail.unit.objectType, id: detail.unit.externalId } : liveUnit && liveUnit.id !== detail.externalId ? liveUnit : null;
+
+  const isOpen = detail.status === "open" || detail.status === "investigating";
+  const account = adjustmentAccountFor(detail.objectType);
+  const waiting = detail.adjustments.find((a) => a.status === "proposed");
+  const suggestion = detail.suggestion
+    ? { direction: detail.suggestion.amountCents < 0 ? ("reduce" as const) : ("increase" as const), amount: centsToInputValue(Math.abs(detail.suggestion.amountCents)) }
+    : null;
+  const oursCents = account ? detail.oursByAccount[account] : null;
+  const latest = detail.items[0] ?? null;
+
   return (
-    <PageHeader
-      title="Discrepancy"
-      description={
-        <>
-          Coming in P5. Increase&apos;s object and our journals side by side: <IdText id={id} />
-        </>
-      }
-    />
+    <section className="grid gap-6">
+      <PageHeader
+        title={`${typeLabel(detail.type)}`}
+        description={
+          <>
+            {detail.externalId ? <IdText id={detail.externalId} /> : "No object"}
+            {detail.objectType ? ` · ${detail.objectType.replace("_", " ")}` : ""}
+            {detail.accountName ? ` · ${detail.accountName}` : ""}
+          </>
+        }
+        actions={
+          <div className="flex flex-wrap gap-1">
+            <TypeBadge type={detail.type} />
+            <CaseStatusBadge status={detail.status} />
+            <ResolutionBadge resolution={detail.resolution} />
+          </div>
+        }
+      />
+
+      <Card>
+        <CardContent className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <Fact label="Opened">
+            <LocalTime iso={detail.openedAt} />
+          </Fact>
+          <Fact label="Assignee">{detail.assigneeEmail ?? "—"}</Fact>
+          <Fact label="Resolved">
+            {detail.resolvedAt ? (
+              <>
+                <LocalTime iso={detail.resolvedAt} /> by {detail.resolvedByEmail ?? "the system"}
+              </>
+            ) : (
+              "—"
+            )}
+          </Fact>
+          <Fact label="Latest run">
+            {latest ? (
+              <Link href={`/ops/reconciliation/${latest.runId}`} className="underline underline-offset-2">
+                #{latest.runId}: ours {latest.oursCents === null ? "—" : <Money cents={latest.oursCents} />}, bank{" "}
+                {latest.bankCents === null ? "—" : <Money cents={latest.bankCents} />}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </Fact>
+          {detail.note ? (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <Fact label="Note">{detail.note}</Fact>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Increase</CardTitle>
+            <CardDescription>The object as Increase has it now (the source of truth).</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm">
+            {live === null ? (
+              <p className="text-muted-foreground">This case isn&apos;t about one Increase object.</p>
+            ) : live.ok ? (
+              <>
+                <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                  {detail.objectType === "transaction" ? (
+                    <Row label="Amount">{num(live.object.amount) === null ? "—" : <Money cents={num(live.object.amount)!} signed />}</Row>
+                  ) : (
+                    <>
+                      <Row label="Held amount">{num(live.object.held_amount) === null ? "—" : <Money cents={num(live.object.held_amount)!} />}</Row>
+                      <Row label="Amount">{num(live.object.amount) === null ? "—" : <Money cents={num(live.object.amount)!} />}</Row>
+                      <Row label="Status">{String(live.object.status ?? "—")}</Row>
+                    </>
+                  )}
+                  <Row label="Description">{String(live.object.description ?? "—")}</Row>
+                  <Row label="Created">
+                    <LocalTime iso={typeof live.object.created_at === "string" ? live.object.created_at : null} withSeconds />
+                  </Row>
+                  {unitRef ? (
+                    <Row label="Part of">
+                      {unitRef.type.replaceAll("_", " ")} <IdText id={unitRef.id} />
+                    </Row>
+                  ) : null}
+                </dl>
+                <JsonView value={live.object} collapsed />
+              </>
+            ) : (
+              <p className="text-destructive">Couldn&apos;t fetch it from Increase: {live.message}</p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Our mirror:{" "}
+              {detail.mirror ? (
+                <>
+                  last synced <LocalTime iso={detail.mirror.lastSyncedAt} withSeconds />
+                </>
+              ) : (
+                "never seen (no mirror row)"
+              )}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Our ledger</CardTitle>
+            <CardDescription>Every journal referencing this object, adjustments included.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm">
+            {detail.journals.length === 0 ? (
+              <p className="text-muted-foreground">No journal. Nothing was posted for this object.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Journal</TableHead>
+                    <TableHead>Lines</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detail.journals.map((j) => (
+                    <TableRow key={j.id} className="align-top">
+                      <TableCell className="grid gap-1">
+                        <Link href={`/ops/ledger/${j.id}`} className="underline underline-offset-2">
+                          #{j.id} {j.kind}
+                        </Link>
+                        <span className="text-xs text-muted-foreground">
+                          {j.source} · <LocalTime iso={j.effectiveAt} withSeconds />
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {j.isAdjustment ? <Badge>adjustment</Badge> : null}
+                          {j.faultInjected ? <Badge variant="destructive">fault injected</Badge> : null}
+                          {j.correctsJournalId ? <Badge variant="outline">corrects #{j.correctsJournalId}</Badge> : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <ul className="grid gap-0.5">
+                          {j.lines.map((l, i) => (
+                            <li key={i} className="flex justify-between gap-3">
+                              <code className="font-mono text-xs">{l.account}</code>
+                              <Money cents={l.amountCents} signed />
+                            </li>
+                          ))}
+                        </ul>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {account && oursCents !== null ? (
+              <p className="flex justify-between border-t pt-2 font-medium">
+                <span>
+                  Total on <code className="font-mono text-xs">{account}</code> (ours)
+                </span>
+                <Money cents={oursCents} signed />
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Delivery history</CardTitle>
+          <CardDescription>Every webhook event about this object{unitRef ? " and the purchase or transfer it belongs to" : ""}, with each delivery.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {events.length === 0 ? (
+            <EmptyState title="No events recorded for this object" hint="Its webhooks never reached us, or it arrived another way." />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead>Object</TableHead>
+                  <TableHead>Event status</TableHead>
+                  <TableHead>Deliveries</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {events.map((ev) => (
+                  <TableRow key={ev.increaseEventId} className="align-top">
+                    <TableCell className="grid gap-0.5">
+                      <span>{ev.category}</span>
+                      <IdText id={ev.increaseEventId} href={`/ops/events/${ev.increaseEventId}`} />
+                      <span className="text-xs text-muted-foreground">
+                        <LocalTime iso={ev.eventCreatedAt} withSeconds />
+                      </span>
+                    </TableCell>
+                    <TableCell>{ev.associatedObjectId ? <IdText id={ev.associatedObjectId} /> : "—"}</TableCell>
+                    <TableCell>
+                      <Badge variant={ev.status === "applied" ? "secondary" : ev.status === "failed" ? "destructive" : "outline"}>{ev.status}</Badge>
+                      {ev.lastError ? <div className="text-xs text-muted-foreground">{ev.lastError}</div> : null}
+                    </TableCell>
+                    <TableCell>
+                      <ul className="grid gap-0.5 text-xs">
+                        {ev.deliveries.map((d) => (
+                          <li key={d.id} className="flex flex-wrap gap-2">
+                            <LocalTime iso={d.receivedAt} withSeconds />
+                            <span className="text-muted-foreground">{d.source}</span>
+                            <Badge variant={d.outcome === "dropped_by_demo" || d.outcome === "failed" ? "destructive" : "outline"}>{d.outcome ?? "processing"}</Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Adjustments</CardTitle>
+          <CardDescription>Proposed by one ops user, approved or rejected by another.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {detail.adjustments.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead>Reason</TableHead>
+                  <TableHead>Proposed</TableHead>
+                  <TableHead>Decided</TableHead>
+                  <TableHead>Journal</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {detail.adjustments.map((a) => (
+                  <TableRow key={a.id} className="align-top">
+                    <TableCell>
+                      <AdjustmentStatusBadge status={a.status} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Money cents={a.amountCents} signed />
+                      <div className="font-mono text-xs text-muted-foreground">{a.ledgerAccountCode}</div>
+                    </TableCell>
+                    <TableCell className="max-w-64 text-sm whitespace-normal">{a.reason}</TableCell>
+                    <TableCell className="text-sm">
+                      {a.proposedByEmail ?? a.proposedBy}
+                      <div className="text-xs text-muted-foreground">
+                        <LocalTime iso={a.proposedAt} />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {a.decidedAt ? (
+                        <>
+                          {a.decidedByEmail ?? a.decidedBy}
+                          <div className="text-xs text-muted-foreground">
+                            <LocalTime iso={a.decidedAt} />
+                          </div>
+                          {a.decisionNote ? <div className="text-xs whitespace-normal">{a.decisionNote}</div> : null}
+                        </>
+                      ) : (
+                        <Link href="/ops/approvals" className="underline underline-offset-2">
+                          Waiting on Approvals
+                        </Link>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {a.journalId ? (
+                        <Link href={`/ops/ledger/${a.journalId}`} className="underline underline-offset-2">
+                          #{a.journalId}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      {isOpen ? (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* P6: Re-sync from Increase */}
+          <Card className="border-dashed">
+            <CardHeader>
+              <CardTitle>Re-sync from Increase</CardTitle>
+              <CardDescription>Re-sync arrives in P6.</CardDescription>
+            </CardHeader>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Work this case</CardTitle>
+              <CardDescription>
+                {detail.status === "open" ? "Take it on, or resolve it with a note." : `Being investigated by ${detail.assigneeEmail ?? "someone"}.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-6">
+              {detail.status === "open" ? <AssignToSelfButton discrepancyId={detail.id} /> : null}
+              <MarkExplainedForm discrepancyId={detail.id} />
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle>Propose adjustment</CardTitle>
+              <CardDescription>
+                Posts a correcting journal once a different ops user approves it. It references this object and corrects its newest journal.
+                {suggestion ? " Prefilled from the latest run: bank − ours." : ""}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!account ? (
+                <p className="text-sm text-muted-foreground">Adjustments apply to one Increase Transaction or Pending Transaction. Explain this case instead.</p>
+              ) : waiting ? (
+                <p className="text-sm">
+                  An adjustment of <Money cents={waiting.amountCents} signed /> is waiting for approval
+                  {waiting.proposedBy === session.userId ? " (you proposed it, so a different ops user must decide)" : ""}.{" "}
+                  <Link href="/ops/approvals" className="underline underline-offset-2">
+                    Go to Approvals
+                  </Link>
+                </p>
+              ) : (
+                <ProposeAdjustmentForm discrepancyId={detail.id} ledgerAccountCode={account} suggestion={suggestion} />
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
+      {detail.items.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Reconciliation history</CardTitle>
+            <CardDescription>Every run that reported this case, newest first.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Run</TableHead>
+                  <TableHead>Cutoff</TableHead>
+                  <TableHead>Result</TableHead>
+                  <TableHead className="text-right">Ours</TableHead>
+                  <TableHead className="text-right">Bank</TableHead>
+                  <TableHead>Status (ours / bank)</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {detail.items.map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell>
+                      <Link href={`/ops/reconciliation/${item.runId}`} className="underline underline-offset-2">
+                        #{item.runId}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <LocalTime iso={item.runCutoffAt} withSeconds />
+                    </TableCell>
+                    <TableCell>{item.result.replaceAll("_", " ")}</TableCell>
+                    <TableCell className="text-right">{item.oursCents === null ? "—" : <Money cents={item.oursCents} />}</TableCell>
+                    <TableCell className="text-right">{item.bankCents === null ? "—" : <Money cents={item.bankCents} />}</TableCell>
+                    <TableCell className="text-sm">
+                      {item.oursStatus ?? "—"} / {item.bankStatus ?? "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{children}</dd>
+    </>
   );
 }
