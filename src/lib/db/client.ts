@@ -22,9 +22,16 @@ const globalForDb = globalThis as unknown as { appDb?: DbHandle };
  * App runtime database: Supabase transaction pooler (port 6543).
  * The transaction pooler doesn't support prepared statements, so `prepare: false`.
  * Serverless functions each get their own pool, so keep it small.
+ *
+ * `max_pipeline: 1`: postgres.js normally sends several queries down one connection without
+ * waiting (pipelining). Through the Supabase pooler that hangs until the statement timeout, so a
+ * page that runs queries in parallel (Promise.all) never loaded. One query per connection at a
+ * time; the rest wait for a free connection.
  */
+export const APP_DB_OPTIONS = { prepare: false, max: 3, max_pipeline: 1 } as const;
+
 export function getDb(): Db {
-  globalForDb.appDb ??= connect(getEnv().DATABASE_URL, { prepare: false, max: 3 });
+  globalForDb.appDb ??= connect(getEnv().DATABASE_URL, APP_DB_OPTIONS);
   return globalForDb.appDb.db;
 }
 
