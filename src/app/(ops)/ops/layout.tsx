@@ -1,38 +1,36 @@
-import { SignedInAs } from "@/components/auth/sign-out-button";
-import { OpsNav } from "@/components/ops/nav";
+import { OpsSidebar } from "@/components/ops/ops-sidebar";
+import { SheetSlot } from "@/components/owner/sheet";
 import { SandboxDrawer } from "@/components/sandbox/sandbox-drawer";
+import { SyncButton } from "@/components/sandbox/sync-button";
 import { loadOps } from "@/lib/ops/load";
 import { getDrawerOptions } from "@/lib/sandbox/options";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+/** The ops shell, built like the owner's: sidebar, 64px top bar, full-width content laid out in bands, and the right rail. */
 export default async function OpsLayout({ children }: LayoutProps<"/ops">) {
   const { session, db, account } = await loadOps();
   const options = account ? await getDrawerOptions(db, account.id) : null;
 
   return (
-    <div className="flex min-h-full flex-1 flex-col">
-      <header className="border-b">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-3">
-          <div className="grid">
-            <span className="text-sm font-semibold">Corgi Banking · Ops</span>
-            <span className="text-xs text-muted-foreground">{session.displayName}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <SignedInAs session={session} />
+    <div className="flex min-h-full flex-1">
+      <OpsSidebar businessName={account?.name ?? null} displayName={session.displayName} email={session.email} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="border-b border-[#eceff2] bg-white">
+          <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-end gap-2 px-6">
+            {account ? <SyncButton size="sm" /> : null}
             <SandboxDrawer
               role="ops"
               account={account ? { name: account.name, cardLast4: account.card?.last4 ?? null } : null}
               options={options}
             />
           </div>
-        </div>
-        <div className="mx-auto w-full max-w-6xl px-6 pb-2">
-          <OpsNav />
-        </div>
-      </header>
-      <main className="mx-auto grid w-full max-w-6xl gap-6 px-6 py-8">{children}</main>
+        </header>
+        {/* Every ops page lays itself out in full-width bands (`Band`), so there's no centred wrapper here. */}
+        <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+      </div>
+      <SheetSlot />
     </div>
   );
 }
