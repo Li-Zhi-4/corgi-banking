@@ -223,24 +223,28 @@ describe("incoming funds", () => {
 describe("balance breakdown (How was this calculated?)", () => {
   const env = useTestEnv();
 
-  it("at $435: the lines behind available, with running totals ending at the figure", async () => {
+  it("at $435: the lines behind available, with the total after each event ending at the figure", async () => {
     const e = env();
     const { funded, auth, settle } = await runScenario(e, { stopAfter: "settle" });
     if (!settle) throw new Error("no settlement");
     const breakdown = await getBreakdown(e.db.db, e.businessAccountId, "available");
     if (breakdown.figure === "pending-incoming") throw new Error("wrong figure");
-    expect(breakdown.lines.map((l) => [l.kind, l.account, l.amountCents, l.runningCents])).toEqual([
-      ["inbound_ach_credit", "cust_posted", 50000, 50000],
-      ["hold_placed", "cust_holds", -8000, 42000],
-      ["hold_changed", "cust_holds", 6500, 48500],
-      ["card_settlement", "cust_posted", -6500, 42000],
-      ["hold_released", "cust_holds", 1500, 43500],
+    // The settlement's hold change and charge are one event's step: $420 → $420, never through $485.
+    expect(breakdown.lines.map((l) => [l.kind, l.account, l.amountCents, l.runningCents, l.step, l.lastInStep])).toEqual([
+      ["inbound_ach_credit", "cust_posted", 50000, 50000, 1, true],
+      ["hold_placed", "cust_holds", -8000, 42000, 2, true],
+      ["hold_changed", "cust_holds", 6500, 42000, 3, false],
+      ["card_settlement", "cust_posted", -6500, 42000, 3, true],
+      ["hold_released", "cust_holds", 1500, 43500, 4, true],
     ]);
     expect(breakdown).toMatchObject({ totalCents: 43500, figureCents: 43500, matches: true });
 
     const [credit, placed, , settlement] = breakdown.lines;
-    expect(credit).toMatchObject({ increaseObjectType: "transaction", increaseObjectId: funded.transactionId, eventCategory: "transaction.created" });
-    expect(placed).toMatchObject({ increaseObjectId: auth.pendingId, eventCategory: "pending_transaction.created" });
+    // Whichever event of a unit arrives first converges it. The transfer was already accepted when its
+    // first event was delivered, so that event posted the credit; the authorization's card payment
+    // event placed the hold.
+    expect(credit).toMatchObject({ increaseObjectType: "transaction", increaseObjectId: funded.transactionId, eventCategory: "inbound_ach_transfer.created" });
+    expect(placed).toMatchObject({ increaseObjectId: auth.pendingId, eventCategory: "card_payment.created" });
     expect(settlement.increaseObjectId).toBe(settle.transactionId);
     expect(settlement.increaseEventId).toMatch(/^sandbox_event_/);
     for (const line of breakdown.lines) {

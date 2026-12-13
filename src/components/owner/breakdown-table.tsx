@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Breakdown, BreakdownLine, PendingIncomingItem } from "@/lib/ledger/breakdown";
+import { cn } from "@/lib/utils";
 import { LocalTime } from "./local-time";
 import { Money } from "./money";
 
@@ -10,9 +11,10 @@ function Mono({ children }: { children: React.ReactNode }) {
   return <span className="font-mono text-xs break-all">{children}</span>;
 }
 
+/** Lines one event wrote are one step: no rule between them, and the total shows once, after the step. */
 function LineRow({ line }: { line: BreakdownLine }) {
   return (
-    <TableRow id={`journal-${line.journalId}`} className="target:bg-muted">
+    <TableRow id={`journal-${line.journalId}`} className={cn("target:bg-muted", !line.lastInStep && "border-b-0")}>
       <TableCell>
         <div className="font-medium">{line.description ?? line.kind}</div>
         <div className="text-xs text-muted-foreground">
@@ -32,7 +34,7 @@ function LineRow({ line }: { line: BreakdownLine }) {
         <Money cents={line.amountCents} signed />
       </TableCell>
       <TableCell className="text-right font-medium">
-        <Money cents={line.runningCents} />
+        {line.lastInStep ? <Money cents={line.runningCents} /> : null}
       </TableCell>
       <TableCell className="max-w-56 whitespace-normal">
         {line.increaseObjectId ? (
@@ -147,7 +149,7 @@ export function BreakdownTable({ breakdown, label }: { breakdown: Breakdown; lab
         <TableRow>
           <TableHead>Ledger line</TableHead>
           <TableHead className="text-right">Amount</TableHead>
-          <TableHead className="text-right">Running total</TableHead>
+          <TableHead className="text-right">Total after the event</TableHead>
           <TableHead>Increase object</TableHead>
           <TableHead>Caused by event</TableHead>
           <TableHead>effective_at</TableHead>

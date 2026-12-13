@@ -45,8 +45,8 @@ describe("events poller", () => {
     const e = env();
     const funded = e.increase.fund(50000);
     e.increase.failOnce(funded.transactionId);
-    await deliver(e, funded.events);
     const txnEvent = funded.events.find((ev) => ev.category === "transaction.created")!;
+    await deliver(e, txnEvent);
     expect((await eventRow(e, txnEvent.id))[0].status).toBe("failed");
     await expectBalances(e, 0, 0);
 

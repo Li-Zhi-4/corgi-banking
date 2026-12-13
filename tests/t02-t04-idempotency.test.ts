@@ -87,8 +87,9 @@ describe("T3: a new event ID for the same Transaction (layer 2)", () => {
     expect((await eventRow(e, forged.id))[0]).toMatchObject({ status: "applied" });
     expect(await countJournals(e)).toBe(journalsBefore);
     expect(await balancesOf(e)).toEqual(balancesBefore);
-    // Layer 1 didn't apply (new event ID): the insert was attempted, and the unique key stopped it.
-    expect(await journalInsertAttempts(e.db, key)).toBe(2);
+    // Layer 1 didn't apply (new event ID). Converging the card payment found the Transaction already
+    // posted, so no second insert was even attempted; the key's unique index stays the backstop.
+    expect(await journalInsertAttempts(e.db, key)).toBe(1);
     const [{ n }] = await e.db.sql<{ n: number }[]>`select count(*)::int as n from journal_entries where idempotency_key = ${key}`;
     expect(n).toBe(1);
   });

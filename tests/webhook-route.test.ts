@@ -54,8 +54,11 @@ describe("POST /api/webhooks/increase (handler)", () => {
     await expectBalances(e, 50000, 50000);
     const deliveries = await e.db.db.select().from(webhookDeliveries);
     expect(deliveries.every((d) => d.signatureValid === true && d.httpStatus === 200 && d.source === "increase_push")).toBe(true);
-    const line = JSON.parse(log.mock.calls.at(-1)![0] as string);
-    expect(line).toMatchObject({ msg: "increase_webhook_ingested", outcome: "applied", journals: 1 });
+    type Logged = { msg: string; outcome: string; journals: number };
+    const lines: Logged[] = log.mock.calls.map((call: unknown[]) => JSON.parse(call[0] as string) as Logged);
+    expect(lines.every((l) => l.msg === "increase_webhook_ingested" && l.outcome === "applied")).toBe(true);
+    // Whichever event of the transfer converges it first posts the credit; the rest find nothing to do.
+    expect(lines.reduce((n, l) => n + l.journals, 0)).toBe(1);
   });
 
   it("T15: a bad signature gets 400, a delivery row, and no event row", async () => {

@@ -211,6 +211,7 @@ export class FakeIncrease implements IncreaseReader {
     const at = this.advance();
     const pendingId = this.nextId("sandbox_pending_transaction");
     const cardPaymentId = this.nextId("sandbox_card_payment");
+    const authorizationId = this.nextId("sandbox_card_authorization");
     const template = fixture("14-b-pending_transaction.json");
     this.store({
       ...template,
@@ -227,7 +228,7 @@ export class FakeIncrease implements IncreaseReader {
         category: "card_authorization",
         card_authorization: {
           ...template.source.card_authorization,
-          id: this.nextId("sandbox_card_authorization"),
+          id: authorizationId,
           card_payment_id: cardPaymentId,
           pending_transaction_id: pendingId,
           amount,
@@ -237,6 +238,12 @@ export class FakeIncrease implements IncreaseReader {
       },
     });
     this.storeCardPayment(cardPaymentId, at, { authorized_amount: amount });
+    this.addCardPaymentElement(cardPaymentId, "card_authorization", at, {
+      id: authorizationId,
+      card_payment_id: cardPaymentId,
+      pending_transaction_id: pendingId,
+      amount,
+    });
     return {
       pendingId,
       cardPaymentId,
@@ -286,6 +293,12 @@ export class FakeIncrease implements IncreaseReader {
     }
     this.store(pending);
     this.bumpCardPayment(cardPaymentId, "settled_amount", amount);
+    this.addCardPaymentElement(cardPaymentId, "card_settlement", at, {
+      card_payment_id: cardPaymentId,
+      pending_transaction_id: pendingId,
+      transaction_id: transactionId,
+      amount,
+    });
     return {
       transactionId,
       cardPaymentId,
@@ -335,6 +348,7 @@ export class FakeIncrease implements IncreaseReader {
       }),
     );
     this.storeCardPayment(cardPaymentId, at, { refunded_amount: refundAmount });
+    this.addCardPaymentElement(cardPaymentId, "card_refund", at, { card_payment_id: cardPaymentId, transaction_id: transactionId, amount: refundAmount });
     return {
       transactionId,
       cardPaymentId,
@@ -511,7 +525,7 @@ export class FakeIncrease implements IncreaseReader {
     this.store(pending);
     const cardPaymentId = pending.source.card_authorization.card_payment_id;
     this.bumpCardPayment(cardPaymentId, "reversed_amount", released);
-    this.addCardPaymentElement(cardPaymentId, element, at);
+    this.addCardPaymentElement(cardPaymentId, element, at, element === "card_reversal" ? { pending_transaction_id: pendingId } : {});
     return {
       events: [
         this.emit("card_payment.updated", "card_payment", cardPaymentId),
@@ -579,10 +593,13 @@ export class FakeIncrease implements IncreaseReader {
     });
   }
 
-  /** Appends an element to a card payment's `elements`, as Increase does (only its category and time). */
-  private addCardPaymentElement(id: string, category: string, at: string): void {
+  /**
+   * Appends an element to a card payment's `elements`, as Increase does. Like the fixtures, an
+   * authorization names its Pending Transaction and a settlement or refund its Transaction.
+   */
+  protected addCardPaymentElement(id: string, category: string, at: string, fields: Json = {}): void {
     const payment = this.mutable(id);
-    payment.elements = [...(payment.elements ?? []), { category, created_at: at, [category]: {} }];
+    payment.elements = [...(payment.elements ?? []), { category, created_at: at, [category]: { ...fields } }];
     this.store(payment);
   }
 

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "@/lib/db/client";
 import {
   type DeliveryOutcome,
@@ -7,6 +7,7 @@ import {
   type JournalSource,
   businessAccounts,
   externalObjects,
+  journalEntries,
   webhookDeliveries,
   webhookEvents,
 } from "@/lib/db/schema";
@@ -27,17 +28,23 @@ import type {
 
 /**
  * The one ingestion function (PLAN §D5), shared by webhook push, the events poller and ops replay.
- * An event means "fetch the current object from Increase and converge to it": the event body is
- * only IDs, and amounts always come from the fetched object (CLAUDE.md money rule 4).
+ * An event is only a doorbell for its **money unit**: the purchase (card payment) or transfer (ACH
+ * transfer, inbound ACH transfer) it belongs to. Whichever event arrives, we fetch the whole unit
+ * from Increase and converge all of it. The event body is only IDs, and amounts always come from
+ * the fetched objects (CLAUDE.md money rule 4).
  *
  *  1. (push only) the signature was verified by the caller.
  *  2. Insert a webhook_deliveries row: every delivery is logged, duplicates included.
- *  3. Outside the DB transaction: fetch the Transaction (immutable) and find the hold behind it.
+ *  3. Outside the DB transaction: find the event's money unit and account. Fetch the associated
+ *     object only if our mirror doesn't already say (Transactions never change, so that's safe).
  *  4. BEGIN.
  *  5. Insert the event (layer 1). An event already applied is a `duplicate_ignored` delivery.
- *  6. Upsert and lock the external_objects rows, Pending Transaction rows first.
- *  7. Fetch each Pending Transaction (and other mutable objects) now, under the lock.
- *  8. Converge: each hold's Δ, then the Transaction's journal (layer 2: `txn:{id}`).
+ *  6. Upsert and lock the unit's external_objects row: every event of one unit takes this same
+ *     lock first, so they run one at a time.
+ *  7. Under that lock, fetch the unit, then lock and fetch each Pending Transaction it lists.
+ *  8. Converge the whole unit: each hold to its `held_amount`, then every Transaction it lists that
+ *     we haven't posted (layer 2: `txn:{id}`). A settlement's hold change and its charge therefore
+ *     always land together, in either event order.
  *  9. Mark the event applied.  10. COMMIT.
  *
  * Failures are stored on the event (`failed`, with the error) and the caller still answers 200:
@@ -69,25 +76,119 @@ export interface IngestResult {
   error?: string;
 }
 
+/** The object types an event can ring the doorbell of. */
+type DoorbellType = "transaction" | "pending_transaction" | "card_payment" | "ach_transfer" | "inbound_ach_transfer";
+
 type Route =
-  | { kind: "transaction" }
-  | { kind: "pending_transaction" }
-  | { kind: "mirror"; objectType: Exclude<ExternalObjectType, "transaction" | "pending_transaction"> }
+  | { kind: "unit"; objectType: DoorbellType }
+  | { kind: "mirror"; objectType: "declined_transaction" }
   | { kind: "unrouted" };
 
 /**
- * Event routing (PLAN §D5). `transaction.created` and `pending_transaction.*` move money. ACH
- * transfers, inbound ACH transfers, card payments and declined transactions are mirrored with no
- * ledger effect. Everything else (`account.*`, `card.*`, `external_account.*`, ...) is skipped.
+ * Event routing (PLAN §D5). Every money event converges its money unit. Declined transactions are
+ * mirrored with no ledger effect. Everything else (`account.*`, `card.*`, `external_account.*`, ...)
+ * is skipped.
  */
 export function routeEvent(category: string): Route {
-  if (category === "transaction.created") return { kind: "transaction" };
-  if (category.startsWith("pending_transaction.")) return { kind: "pending_transaction" };
-  if (category.startsWith("ach_transfer.")) return { kind: "mirror", objectType: "ach_transfer" };
-  if (category.startsWith("inbound_ach_transfer.")) return { kind: "mirror", objectType: "inbound_ach_transfer" };
-  if (category.startsWith("card_payment.")) return { kind: "mirror", objectType: "card_payment" };
+  if (category === "transaction.created") return { kind: "unit", objectType: "transaction" };
+  if (category.startsWith("pending_transaction.")) return { kind: "unit", objectType: "pending_transaction" };
+  if (category.startsWith("card_payment.")) return { kind: "unit", objectType: "card_payment" };
+  if (category.startsWith("ach_transfer.")) return { kind: "unit", objectType: "ach_transfer" };
+  if (category.startsWith("inbound_ach_transfer.")) return { kind: "unit", objectType: "inbound_ach_transfer" };
   if (category === "declined_transaction.created") return { kind: "mirror", objectType: "declined_transaction" };
   return { kind: "unrouted" };
+}
+
+/**
+ * A money unit: a purchase (card payment; a refund is its own card payment), an outbound ACH
+ * transfer, or an inbound ACH transfer. A Transaction or Pending Transaction that belongs to none of
+ * these is its own unit.
+ */
+export interface MoneyUnit {
+  type: "card_payment" | "ach_transfer" | "inbound_ach_transfer" | "pending_transaction" | "transaction";
+  id: string;
+}
+
+type Json = Record<string, unknown>;
+
+function stringField(object: unknown, field: string): string | null {
+  const value = object && typeof object === "object" ? (object as Json)[field] : undefined;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** The category-specific part of a Transaction's or Pending Transaction's `source`. */
+function sourceDetail(object: { source: unknown }): { category: string; detail: unknown } {
+  const source = object.source as Json;
+  const category = String(source.category);
+  return { category, detail: source[category] };
+}
+
+const ACH_TRANSFER_TRANSACTIONS = new Set(["ach_transfer_intention", "ach_transfer_return", "ach_transfer_rejection"]);
+
+/** The unit a Transaction belongs to. Source links never change. */
+export function unitOfTransaction(txn: Pick<Transaction, "id" | "source">): MoneyUnit {
+  const { category, detail } = sourceDetail(txn);
+  const cardPaymentId = stringField(detail, "card_payment_id");
+  if (cardPaymentId) return { type: "card_payment", id: cardPaymentId };
+  if (ACH_TRANSFER_TRANSACTIONS.has(category)) {
+    const transferId = stringField(detail, "transfer_id");
+    if (transferId) return { type: "ach_transfer", id: transferId };
+  }
+  if (category === "inbound_ach_transfer") {
+    const transferId = stringField(detail, "transfer_id");
+    if (transferId) return { type: "inbound_ach_transfer", id: transferId };
+  }
+  if (category === "inbound_ach_transfer_return_intention") {
+    const transferId = stringField(detail, "inbound_ach_transfer_id");
+    if (transferId) return { type: "inbound_ach_transfer", id: transferId };
+  }
+  return { type: "transaction", id: txn.id };
+}
+
+/** The unit a Pending Transaction belongs to: a card authorization's card payment, or an ACH transfer. */
+export function unitOfPendingTransaction(pending: Pick<PendingTransaction, "id" | "source">): MoneyUnit {
+  const { category, detail } = sourceDetail(pending);
+  const cardPaymentId = stringField(detail, "card_payment_id");
+  if (cardPaymentId) return { type: "card_payment", id: cardPaymentId };
+  if (category === "ach_transfer_instruction") {
+    const transferId = stringField(detail, "transfer_id");
+    if (transferId) return { type: "ach_transfer", id: transferId };
+  }
+  return { type: "pending_transaction", id: pending.id };
+}
+
+/** What a unit lists: the holds and the Transactions that belong to it. */
+export interface UnitRecords {
+  pendingTransactionIds: string[];
+  transactionIds: string[];
+}
+
+/**
+ * A card payment's records, from its elements: an authorization (or reversal, increment, ...) names
+ * its `pending_transaction_id`; a settlement or refund names its `transaction_id`. Only the
+ * element's own fields count (`network_identifiers.transaction_id` is the card network's).
+ */
+export function cardPaymentRecords(payment: Pick<CardPayment, "elements">): UnitRecords {
+  const records: UnitRecords = { pendingTransactionIds: [], transactionIds: [] };
+  for (const element of payment.elements ?? []) {
+    const detail = (element as unknown as Json)[element.category];
+    const pendingId = stringField(detail, "pending_transaction_id");
+    const transactionId = stringField(detail, "transaction_id");
+    if (pendingId) records.pendingTransactionIds.push(pendingId);
+    if (transactionId) records.transactionIds.push(transactionId);
+  }
+  return records;
+}
+
+export function achTransferRecords(transfer: Pick<ACHTransfer, "pending_transaction_id" | "transaction_id" | "return">): UnitRecords {
+  return {
+    pendingTransactionIds: [transfer.pending_transaction_id].filter((id): id is string => !!id),
+    transactionIds: [transfer.transaction_id, transfer.return?.transaction_id].filter((id): id is string => !!id),
+  };
+}
+
+export function inboundAchTransferRecords(transfer: Pick<InboundACHTransfer, "acceptance">): UnitRecords {
+  return { pendingTransactionIds: [], transactionIds: [transfer.acceptance?.transaction_id].filter((id): id is string => !!id) };
 }
 
 const JOURNAL_SOURCE: Record<DeliverySource, JournalSource> = {
@@ -99,10 +200,19 @@ const JOURNAL_SOURCE: Record<DeliverySource, JournalSource> = {
 
 type Prepared =
   | { skip: string }
-  | { skip?: undefined; businessAccountId: string; txn?: Transaction; linkedPendingId?: string | null };
+  | {
+      skip?: undefined;
+      businessAccountId: string;
+      increaseAccountId: string;
+      /** Absent for a mirror-only route. */
+      unit?: MoneyUnit;
+      /** The event's own Transaction, if it was fetched for routing (Transactions never change). */
+      transaction?: Transaction;
+    };
 
 interface ApplyContext {
   businessAccountId: string;
+  increaseAccountId: string;
   source: JournalSource;
   event: IncreaseEventBody;
 }
@@ -166,10 +276,24 @@ async function processEvent(deps: IngestDeps, input: IngestInput): Promise<Omit<
     if (route.kind === "unrouted") throw new Error(`Unrouted event ${event.id} was not skipped`);
     const ctx: ApplyContext = {
       businessAccountId: prepared.businessAccountId,
+      increaseAccountId: prepared.increaseAccountId,
       source: JOURNAL_SOURCE[input.source],
       event,
     };
-    const journalIds = await applyEvent(tx, increase, ctx, route, prepared);
+    let journalIds: number[];
+    if (route.kind === "mirror") {
+      const mirror = await lockMirror(tx, route.objectType, event.associated_object_id, ctx.businessAccountId);
+      const object = await fetchMutableObject(increase, route.objectType, event.associated_object_id);
+      await updateMirror(tx, mirror.id, route.objectType, object);
+      journalIds = [];
+    } else {
+      if (!prepared.unit) throw new Error(`No money unit for event ${event.id}`);
+      journalIds = await convergeUnit(tx, increase, ctx, prepared.unit, {
+        pendingTransactionId: route.objectType === "pending_transaction" ? event.associated_object_id : null,
+        transaction: route.objectType === "transaction" ? (prepared.transaction ?? null) : null,
+        transactionId: route.objectType === "transaction" ? event.associated_object_id : null,
+      });
+    }
 
     await tx
       .update(webhookEvents)
@@ -179,152 +303,213 @@ async function processEvent(deps: IngestDeps, input: IngestInput): Promise<Omit<
   });
 }
 
-/** Step 3: everything that can safely happen before BEGIN. */
+/** Step 3: find the event's unit and account. Everything here can safely happen before BEGIN. */
 async function prepare(deps: IngestDeps, event: IncreaseEventBody, route: Route): Promise<Prepared> {
   const { db, increase } = deps;
   if (route.kind === "unrouted") return { skip: `Not routed: ${event.category}` };
+  const objectId = event.associated_object_id;
+  const mirror = await findMirror(db, objectId);
 
-  if (route.kind === "transaction") {
-    // Transactions never change, so a copy fetched before the lock is as good as one fetched after.
-    const txn = await increase.transactions.retrieve(event.associated_object_id);
-    const businessAccountId = await findBusinessAccountId(db, txn.account_id);
-    if (!businessAccountId) return { skip: untrackedReason(txn.account_id) };
-    const linkedPendingId = await findLinkedPendingTransactionId(increase, txn);
-    return { businessAccountId, txn, linkedPendingId };
+  if (route.kind === "mirror") {
+    if (mirror) return withAccount(db, mirror.businessAccountId, {});
+    const object = await fetchMutableObject(increase, route.objectType, objectId);
+    return withIncreaseAccount(db, object.account_id, {});
   }
 
-  // A mutable object. If we've mirrored it before, we know whose it is without asking Increase.
-  const known = await findMirrorBusinessAccountId(db, event.associated_object_id);
-  if (known) return { businessAccountId: known };
-  // First sight: fetch it once to learn its account. This copy is only used for routing; the copy
-  // we converge on is fetched again under the row lock.
-  const objectType = route.kind === "pending_transaction" ? "pending_transaction" : route.objectType;
-  const object = await fetchMutableObject(increase, objectType, event.associated_object_id);
-  const businessAccountId = await findBusinessAccountId(db, object.account_id);
-  if (!businessAccountId) return { skip: untrackedReason(object.account_id) };
-  return { businessAccountId };
-}
-
-function untrackedReason(increaseAccountId: string): string {
-  return `Increase account ${increaseAccountId} is not one of ours`;
-}
-
-/**
- * The hold behind a Transaction, if any. Every Transaction with a hold converges it in the same DB
- * transaction, so available never counts both the hold and the charge: the Transaction event and
- * the Pending Transaction event arrive in the same second, in either order.
- */
-export async function findLinkedPendingTransactionId(
-  increase: IncreaseReader,
-  txn: Transaction,
-): Promise<string | null> {
-  const source = txn.source;
-  switch (source.category) {
-    case "card_settlement":
-      return source.card_settlement?.pending_transaction_id ?? null;
-    case "ach_transfer_intention":
-    case "ach_transfer_return":
-    case "ach_transfer_rejection": {
-      // ACH Transactions name only the transfer; the hold is the transfer's Pending Transaction.
-      // The link never changes, so reading it before the lock is safe.
-      const transferId =
-        source.ach_transfer_intention?.transfer_id ??
-        source.ach_transfer_return?.transfer_id ??
-        source.ach_transfer_rejection?.transfer_id;
-      if (!transferId) return null;
-      const transfer = await increase.achTransfers.retrieve(transferId);
-      return transfer.pending_transaction_id ?? null;
-    }
-    default:
-      return null;
-  }
-}
-
-/** Steps 6–8, inside the DB transaction. Returns the journals created. */
-async function applyEvent(
-  tx: Tx,
-  increase: IncreaseReader,
-  ctx: ApplyContext,
-  route: Exclude<Route, { kind: "unrouted" }>,
-  prepared: Exclude<Prepared, { skip: string }>,
-): Promise<number[]> {
-  const objectId = ctx.event.associated_object_id;
-  switch (route.kind) {
+  switch (route.objectType) {
     case "transaction": {
-      const txn = prepared.txn;
-      if (!txn) throw new Error("Transaction was not fetched");
-      const journalIds: number[] = [];
-      // Lock order: Pending Transaction rows first, then everything else.
-      if (prepared.linkedPendingId) {
-        journalIds.push(
-          ...(await applyPendingTransaction(tx, increase, ctx, prepared.linkedPendingId, {
-            alongsideTransactionAt: txn.created_at,
-          })),
-        );
-      }
-      const mirror = await lockMirror(tx, "transaction", txn.id, ctx.businessAccountId);
-      await updateMirror(tx, mirror.id, "transaction", txn);
-      journalIds.push(...(await postTransaction(tx, txn, ctx)));
-      return journalIds;
+      // Transactions never change, so a copy from our mirror, or fetched before the lock, is current.
+      if (mirror?.payload) return withAccount(db, mirror.businessAccountId, { unit: unitOfTransaction(mirror.payload as Transaction) });
+      const txn = await increase.transactions.retrieve(objectId);
+      return withIncreaseAccount(db, txn.account_id, { unit: unitOfTransaction(txn), transaction: txn });
     }
-    case "pending_transaction":
-      return applyPendingTransaction(tx, increase, ctx, objectId, { alongsideTransactionAt: null });
-    case "mirror": {
-      const mirror = await lockMirror(tx, route.objectType, objectId, ctx.businessAccountId);
+    case "pending_transaction": {
+      // Its unit is fixed by its source, so a mirrored copy says which. On first sight, fetch it once
+      // to learn that; the copy we converge on is fetched again under the lock.
+      if (mirror?.payload) {
+        return withAccount(db, mirror.businessAccountId, { unit: unitOfPendingTransaction(mirror.payload as PendingTransaction) });
+      }
+      const pending = await increase.pendingTransactions.retrieve(objectId);
+      return withIncreaseAccount(db, pending.account_id, { unit: unitOfPendingTransaction(pending) });
+    }
+    default: {
+      const unit: MoneyUnit = { type: route.objectType, id: objectId };
+      if (mirror) return withAccount(db, mirror.businessAccountId, { unit });
       const object = await fetchMutableObject(increase, route.objectType, objectId);
-      await updateMirror(tx, mirror.id, route.objectType, object);
-      return [];
+      return withIncreaseAccount(db, object.account_id, { unit });
     }
   }
 }
 
+type PreparedExtras = { unit?: MoneyUnit; transaction?: Transaction };
+
+async function withIncreaseAccount(db: Db, increaseAccountId: string, extras: PreparedExtras): Promise<Prepared> {
+  // Archived accounts still count: a late hold expiry on one must still converge its ledger.
+  const [row] = await db
+    .select({ id: businessAccounts.id })
+    .from(businessAccounts)
+    .where(eq(businessAccounts.increaseAccountId, increaseAccountId));
+  if (!row) return { skip: `Increase account ${increaseAccountId} is not one of ours` };
+  return { businessAccountId: row.id, increaseAccountId, ...extras };
+}
+
+async function withAccount(db: Db, businessAccountId: string, extras: PreparedExtras): Promise<Prepared> {
+  const [row] = await db
+    .select({ increaseAccountId: businessAccounts.increaseAccountId })
+    .from(businessAccounts)
+    .where(eq(businessAccounts.id, businessAccountId));
+  if (!row) throw new Error(`Business account ${businessAccountId} is missing`);
+  return { businessAccountId, increaseAccountId: row.increaseAccountId, ...extras };
+}
+
 /**
- * When a hold change took effect. Pending Transactions have `completed_at` but no `updated_at`:
- * use the Transaction's time when converging alongside it, `completed_at` for a completion, and
- * otherwise the event's time.
+ * When a hold change took effect. Pending Transactions have `completed_at` but no `updated_at`.
+ * Alongside a Transaction that settles against the hold, it is that Transaction's time, unless the
+ * hold completed later (settled, then the rest released, both before we looked): then the change
+ * also covers that release, so it takes `completed_at`. Otherwise `completed_at` for a completion,
+ * and the event's time for anything else.
  */
 export function holdEffectiveAt(
   pending: Pick<PendingSnapshot, "status" | "completed_at">,
   options: { alongsideTransactionAt: string | null; eventCreatedAt: string },
 ): string {
-  if (options.alongsideTransactionAt) return options.alongsideTransactionAt;
-  if (pending.status === "complete" && pending.completed_at) return pending.completed_at;
-  return options.eventCreatedAt;
+  const completedAt = pending.status === "complete" ? pending.completed_at : null;
+  if (options.alongsideTransactionAt) {
+    return completedAt && Date.parse(completedAt) > Date.parse(options.alongsideTransactionAt)
+      ? completedAt
+      : options.alongsideTransactionAt;
+  }
+  return completedAt ?? options.eventCreatedAt;
 }
 
-async function applyPendingTransaction(
-  tx: Tx,
-  increase: IncreaseReader,
-  ctx: ApplyContext,
-  pendingTransactionId: string,
-  options: { alongsideTransactionAt: string | null },
-): Promise<number[]> {
-  const mirror = await lockMirror(tx, "pending_transaction", pendingTransactionId, ctx.businessAccountId);
-  // Fetched now, under the lock. Pending Transactions have no updated_at or version, so a copy
+/** The event's own object: always part of its unit, even if the unit's copy doesn't list it yet. */
+interface Doorbell {
+  pendingTransactionId: string | null;
+  transactionId: string | null;
+  /** That Transaction, if it was already fetched for routing. */
+  transaction: Transaction | null;
+}
+
+/** Steps 6–8, inside the DB transaction. Returns the journals created. */
+async function convergeUnit(tx: Tx, increase: IncreaseReader, ctx: ApplyContext, unit: MoneyUnit, doorbell: Doorbell): Promise<number[]> {
+  // Step 6: the unit's lock, first, for every event of this purchase or transfer.
+  const unitRow = await lockMirror(tx, unit.type, unit.id, ctx.businessAccountId);
+
+  // Step 7: the unit, fetched under its lock, says which holds and Transactions belong to it.
+  const records = await fetchUnitRecords(tx, increase, ctx, unit, unitRow.id);
+  if (doorbell.pendingTransactionId) records.pendingTransactionIds.push(doorbell.pendingTransactionId);
+  if (doorbell.transactionId) records.transactionIds.push(doorbell.transactionId);
+  const pendingIds = [...new Set(records.pendingTransactionIds)].sort();
+  const transactionIds = [...new Set(records.transactionIds)].sort();
+
+  // The Transactions we haven't posted. A posted Transaction never changes, so only these are fetched.
+  const posted = await postedTransactionIds(tx, transactionIds);
+  const toPost: Transaction[] = [];
+  for (const id of transactionIds) {
+    if (posted.has(id)) continue;
+    const txn = doorbell.transaction?.id === id ? doorbell.transaction : await increase.transactions.retrieve(id);
+    assertSameAccount(ctx, txn.account_id, `Transaction ${id}`);
+    toPost.push(txn);
+  }
+  toPost.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+
+  const journalIds: number[] = [];
+  // Lock every hold of the unit, then fetch each under the lock: no updated_at or version, so a copy
   // fetched before the lock could commit after a newer one and move the hold backwards.
-  const pending = await increase.pendingTransactions.retrieve(pendingTransactionId);
-  const result = await convergeHold(tx, {
-    businessAccountId: ctx.businessAccountId,
-    pending: {
-      id: pending.id,
-      status: pending.status,
-      held_amount: pending.held_amount,
-      amount: pending.amount,
-      created_at: pending.created_at,
-      completed_at: pending.completed_at,
-      description: pending.description,
-    },
-    mirrorStatus: mirror.status,
-    effectiveAt: holdEffectiveAt(pending, {
-      alongsideTransactionAt: options.alongsideTransactionAt,
-      eventCreatedAt: ctx.event.created_at,
-    }),
-    source: ctx.source,
-    increaseEventId: ctx.event.id,
-  });
-  // A refused (stale) copy leaves the completed mirror as it was.
-  if (result.accepted) await updateMirror(tx, mirror.id, "pending_transaction", pending);
-  return result.journalIds;
+  const pendingRows = new Map<string, { id: number; status: string | null }>();
+  for (const id of pendingIds) pendingRows.set(id, await lockMirror(tx, "pending_transaction", id, ctx.businessAccountId));
+  for (const id of pendingIds) {
+    const pending = await increase.pendingTransactions.retrieve(id);
+    assertSameAccount(ctx, pending.account_id, `Pending Transaction ${id}`);
+    const row = pendingRows.get(id)!;
+    const result = await convergeHold(tx, {
+      businessAccountId: ctx.businessAccountId,
+      pending: {
+        id: pending.id,
+        status: pending.status,
+        held_amount: pending.held_amount,
+        amount: pending.amount,
+        created_at: pending.created_at,
+        completed_at: pending.completed_at,
+        description: pending.description,
+      },
+      mirrorStatus: row.status,
+      effectiveAt: holdEffectiveAt(pending, {
+        alongsideTransactionAt: latestAlongside(toPost, unit, id),
+        eventCreatedAt: ctx.event.created_at,
+      }),
+      source: ctx.source,
+      increaseEventId: ctx.event.id,
+    });
+    // A refused (stale) copy leaves the completed mirror as it was.
+    if (result.accepted) await updateMirror(tx, row.id, "pending_transaction", pending);
+    journalIds.push(...result.journalIds);
+  }
+
+  // Step 8, second half: every Transaction of the unit we haven't posted, in Increase's order.
+  for (const txn of toPost) {
+    const row = await lockMirror(tx, "transaction", txn.id, ctx.businessAccountId);
+    await updateMirror(tx, row.id, "transaction", txn);
+    journalIds.push(...(await postTransaction(tx, txn, ctx)));
+  }
+  return journalIds;
+}
+
+/** Fetches the unit under its lock, updates its mirror, and returns the records it lists. */
+async function fetchUnitRecords(tx: Tx, increase: IncreaseReader, ctx: ApplyContext, unit: MoneyUnit, rowId: number): Promise<UnitRecords> {
+  switch (unit.type) {
+    case "card_payment": {
+      const payment = await increase.cardPayments.retrieve(unit.id);
+      assertSameAccount(ctx, payment.account_id, `Card payment ${unit.id}`);
+      await updateMirror(tx, rowId, "card_payment", payment);
+      return cardPaymentRecords(payment);
+    }
+    case "ach_transfer": {
+      const transfer = await increase.achTransfers.retrieve(unit.id);
+      assertSameAccount(ctx, transfer.account_id, `ACH transfer ${unit.id}`);
+      await updateMirror(tx, rowId, "ach_transfer", transfer);
+      return achTransferRecords(transfer);
+    }
+    case "inbound_ach_transfer": {
+      const transfer = await increase.inboundACHTransfers.retrieve(unit.id);
+      assertSameAccount(ctx, transfer.account_id, `Inbound ACH transfer ${unit.id}`);
+      await updateMirror(tx, rowId, "inbound_ach_transfer", transfer);
+      return inboundAchTransferRecords(transfer);
+    }
+    case "pending_transaction":
+      return { pendingTransactionIds: [unit.id], transactionIds: [] };
+    case "transaction":
+      return { pendingTransactionIds: [], transactionIds: [unit.id] };
+  }
+}
+
+/**
+ * The time of the latest Transaction posted now that settles against this hold: a card settlement
+ * names its Pending Transaction; an ACH transfer has one hold, and its intention and return
+ * Transactions both settle against it.
+ */
+function latestAlongside(toPost: Transaction[], unit: MoneyUnit, pendingId: string): string | null {
+  let latest: string | null = null;
+  for (const txn of toPost) {
+    const linked = unit.type === "ach_transfer" || stringField(sourceDetail(txn).detail, "pending_transaction_id") === pendingId;
+    if (linked && (!latest || Date.parse(txn.created_at) > Date.parse(latest))) latest = txn.created_at;
+  }
+  return latest;
+}
+
+function assertSameAccount(ctx: ApplyContext, increaseAccountId: string, what: string): void {
+  if (increaseAccountId !== ctx.increaseAccountId) {
+    throw new Error(`${what} is on Increase account ${increaseAccountId}, not ${ctx.increaseAccountId}`);
+  }
+}
+
+async function postedTransactionIds(tx: Tx, transactionIds: string[]): Promise<Set<string>> {
+  if (transactionIds.length === 0) return new Set();
+  const rows = await tx
+    .select({ key: journalEntries.idempotencyKey })
+    .from(journalEntries)
+    .where(inArray(journalEntries.idempotencyKey, transactionIds.map((id) => `txn:${id}`)));
+  return new Set(rows.map((r) => r.key.slice("txn:".length)));
 }
 
 /** Posts the Transaction once, under key `txn:{id}` (idempotency layer 2). */
@@ -466,21 +651,12 @@ async function recordFailure(db: Db, input: IngestInput, message: string): Promi
     });
 }
 
-async function findBusinessAccountId(db: Db, increaseAccountId: string): Promise<string | null> {
-  // Archived accounts still count: a late hold expiry on one must still converge its ledger.
+async function findMirror(db: Db, externalId: string): Promise<{ businessAccountId: string; payload: unknown } | null> {
   const [row] = await db
-    .select({ id: businessAccounts.id })
-    .from(businessAccounts)
-    .where(eq(businessAccounts.increaseAccountId, increaseAccountId));
-  return row?.id ?? null;
-}
-
-async function findMirrorBusinessAccountId(db: Db, externalId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ businessAccountId: externalObjects.businessAccountId })
+    .select({ businessAccountId: externalObjects.businessAccountId, payload: externalObjects.payload })
     .from(externalObjects)
     .where(and(eq(externalObjects.provider, "increase"), eq(externalObjects.externalId, externalId)));
-  return row?.businessAccountId ?? null;
+  return row ?? null;
 }
 
 /** Upserts the mirror row (a placeholder on first sight) and locks it FOR UPDATE. */

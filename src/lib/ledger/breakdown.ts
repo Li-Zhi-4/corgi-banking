@@ -36,7 +36,12 @@ export interface BreakdownLine {
   description: string | null;
   account: LedgerAccountCode;
   amountCents: number;
+  /** The running total after this line's event: every line one event wrote shows the same total. */
   runningCents: number;
+  /** Which event step this line belongs to (1, 2, …): the lines one event wrote are one step. */
+  step: number;
+  /** The last line of its step, where the step's running total is shown. */
+  lastInStep: boolean;
   increaseObjectType: string | null;
   increaseObjectId: string | null;
   increaseEventId: string | null;
@@ -110,22 +115,37 @@ export async function getBreakdown(exec: Executor, businessAccountId: string, fi
   }
 
   const accounts = FIGURE_ACCOUNTS[figure];
+  // The running total is taken after each event, not after each line (PLAN §A): an event that
+  // shrinks a hold and posts its charge together reads $420 → $420, never a step through $485.
+  // A journal with no event (an adjustment) is a step of its own. Steps run in time order.
   const rows = await exec.execute<Record<string, unknown>>(sql`
-    select l.id as line_id, j.id as journal_id, j.kind, j.description, l.ledger_account_code, l.amount_cents,
-           sum(l.amount_cents) over (order by j.effective_at, j.id, l.id) as running_cents,
-           j.external_object_type, j.external_object_id, j.increase_event_id, e.category as event_category,
-           j.effective_at, j.recorded_at, j.source, j.idempotency_key, j.related_journal_id
-      from ledger_lines l
-      join journal_entries j on j.id = l.journal_id
-      left join webhook_events e on e.increase_event_id = j.increase_event_id
-     where j.business_account_id = ${businessAccountId}
-       and l.ledger_account_code in (${sql.join(
-         accounts.map((a) => sql`${a}`),
-         sql`, `,
-       )})
-     order by j.effective_at, j.id, l.id
+    with lines as (
+      select l.id as line_id, j.id as journal_id, j.kind, j.description, l.ledger_account_code, l.amount_cents,
+             j.external_object_type, j.external_object_id, j.increase_event_id,
+             j.effective_at, j.recorded_at, j.source, j.idempotency_key, j.related_journal_id,
+             coalesce('event:' || j.increase_event_id, 'journal:' || j.id) as step_key
+        from ledger_lines l
+        join journal_entries j on j.id = l.journal_id
+       where j.business_account_id = ${businessAccountId}
+         and l.ledger_account_code in (${sql.join(
+           accounts.map((a) => sql`${a}`),
+           sql`, `,
+         )})
+    ),
+    steps as (
+      select step_key, min(effective_at) as step_at, min(journal_id) as step_journal
+        from lines
+       group by step_key
+    )
+    select lines.*, e.category as event_category,
+           sum(lines.amount_cents) over (order by s.step_at, s.step_journal) as running_cents,
+           dense_rank() over (order by s.step_at, s.step_journal) as step
+      from lines
+      join steps s using (step_key)
+      left join webhook_events e on e.increase_event_id = lines.increase_event_id
+     order by s.step_at, s.step_journal, lines.effective_at, lines.journal_id, lines.line_id
   `);
-  const lines = rows.map((r) => ({
+  const lines = rows.map((r, i) => ({
     lineId: toSafeInteger(r.line_id),
     journalId: toSafeInteger(r.journal_id),
     kind: String(r.kind),
@@ -133,6 +153,8 @@ export async function getBreakdown(exec: Executor, businessAccountId: string, fi
     account: String(r.ledger_account_code) as LedgerAccountCode,
     amountCents: toSafeInteger(r.amount_cents),
     runningCents: toSafeInteger(r.running_cents),
+    step: toSafeInteger(r.step),
+    lastInStep: i === rows.length - 1 || toSafeInteger(rows[i + 1].step) !== toSafeInteger(r.step),
     increaseObjectType: toNullableString(r.external_object_type),
     increaseObjectId: toNullableString(r.external_object_id),
     increaseEventId: toNullableString(r.increase_event_id),

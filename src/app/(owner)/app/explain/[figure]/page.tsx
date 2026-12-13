@@ -31,7 +31,7 @@ export default async function ExplainPage({ params }: PageProps<"/app/explain/[f
         <p className="text-sm text-muted-foreground">
           {figure === "pending-incoming"
             ? "Each item is an Increase object still pending at the bank. Nothing here is in the ledger yet."
-            : "Every line below is a row in the append-only ledger, oldest first, with the running total. effective_at is when it happened at Increase; recorded_at is when we wrote it."}
+            : "Every line below is a row in the append-only ledger, oldest first. Lines written by one Increase event are one step, and the total is shown after each step: a settlement that shrinks a hold and posts its charge together moves the total once. effective_at is when it happened at Increase; recorded_at is when we wrote it."}
         </p>
         <nav className="flex flex-wrap gap-1 text-sm" aria-label="Figures">
           {FIGURES.map((f) => (

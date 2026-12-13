@@ -144,6 +144,7 @@ export class FakeSandbox extends FakeIncrease implements SandboxIncrease {
     this.store(pending);
     const cardPaymentId = pending.source.card_authorization.card_payment_id;
     this.bumpCardPayment(cardPaymentId, "incremented_amount", amount);
+    this.addCardPaymentElement(cardPaymentId, "card_increment", this.now(), { amount });
     return {
       events: [
         this.emit("card_payment.updated", "card_payment", cardPaymentId),
@@ -169,6 +170,7 @@ export class FakeSandbox extends FakeIncrease implements SandboxIncrease {
       source: { category: "card_decline", card_decline: { reason: "insufficient_funds", card_payment_id: cardPaymentId, amount } },
     };
     this.store(declined);
+    this.addCardPaymentElement(cardPaymentId, "card_decline", at, { card_payment_id: cardPaymentId, declined_transaction_id: declined.id });
     this.emit("card_payment.created", "card_payment", cardPaymentId);
     this.emit("declined_transaction.created", "declined_transaction", declined.id);
     return declined;

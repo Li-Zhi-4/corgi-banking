@@ -7,12 +7,12 @@ import { balancesOf, deliver, deliveriesFor, eventRow, expectBalances, journalsO
 
 describe("routeEvent", () => {
   it.each([
-    ["transaction.created", "transaction"],
-    ["pending_transaction.created", "pending_transaction"],
-    ["pending_transaction.updated", "pending_transaction"],
-    ["ach_transfer.updated", "mirror"],
-    ["inbound_ach_transfer.created", "mirror"],
-    ["card_payment.updated", "mirror"],
+    ["transaction.created", "unit"],
+    ["pending_transaction.created", "unit"],
+    ["pending_transaction.updated", "unit"],
+    ["ach_transfer.updated", "unit"],
+    ["inbound_ach_transfer.created", "unit"],
+    ["card_payment.updated", "unit"],
     ["declined_transaction.created", "mirror"],
     ["inbound_ach_transfer_return.created", "unrouted"],
     ["account.created", "unrouted"],
@@ -142,18 +142,21 @@ describe("ingestion routing and failures", () => {
     await expectBalances(e, 50100, 50100);
   });
 
-  it("mirrors inbound ACH, ACH transfers and card payments with no ledger effect", async () => {
+  it("an inbound transfer's or card payment's own event converges its unit", async () => {
     const e = env();
     const received = e.increase.receiveInboundAch(20000);
     await deliver(e, received.events);
     expect(await balancesOf(e)).toEqual({ ledger: 0, holds: 0, available: 0, pendingIncoming: 20000 });
     expect(await journalsOf(e)).toEqual([]);
 
+    // The card payment's event alone places the hold: it lists the authorization's Pending Transaction.
     const auth = e.increase.authorize(1000);
     await deliver(e, auth.events.filter((ev) => ev.category === "card_payment.created"));
     const [cardPayment] = await e.db.db.select().from(externalObjects).where(eq(externalObjects.externalId, auth.cardPaymentId));
     expect(cardPayment).toMatchObject({ objectType: "card_payment", status: null });
-    expect(await journalsOf(e)).toEqual([]);
+    expect((await journalsOf(e)).map((j) => [j.kind, j.externalObjectId, j.customerCents])).toEqual([["hold_placed", auth.pendingId, -1000]]);
+    const [late] = await deliver(e, auth.events.filter((ev) => ev.category === "pending_transaction.created"));
+    expect(late).toMatchObject({ outcome: "applied", journalIds: [] });
   });
 
   it("records the event's raw body and category, and counts deliveries", async () => {
