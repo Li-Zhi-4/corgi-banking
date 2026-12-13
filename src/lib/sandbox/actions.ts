@@ -19,7 +19,7 @@ import { type IngestOutcome } from "@/lib/increase/ingest";
 import { pollEvents } from "@/lib/increase/poller";
 import { signIncreaseWebhook } from "@/lib/increase/verify";
 import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
-import { armDropNextInboundAch, disarmFaults, getFaultState } from "@/lib/faults/state";
+import { armDropNextInboundAch, disarmFaults, getFaultState, hasOutstandingFault } from "@/lib/faults/state";
 import type { InboundACHTransfer } from "@/lib/increase/types";
 import { type Balances, getBalances, getHoldState } from "@/lib/ledger/balances";
 import { formatCents } from "@/lib/money";
@@ -46,6 +46,8 @@ export interface SyncResult {
   bank: { currentCents: number; availableCents: number } | null;
   /** Our ledger and available equal Increase's current and available balances. */
   matchesBank: boolean | null;
+  /** They don't, and a simulated fault on this account explains it (so the sync stopped waiting). */
+  faultExplains?: boolean;
 }
 
 export interface DuplicateOutcome {
@@ -183,10 +185,13 @@ export async function syncFromIncrease(
     const bank = account ? await bankBalance(deps, account.increaseAccountId) : null;
     const matchesBank =
       ours && bank ? ours.ledgerCents === bank.currentCents && ours.availableCents === bank.availableCents : null;
-    result = { polls: attempt, outcomes, ours, bank, matchesBank };
+    // While a simulated fault is outstanding the balances can't match on their own, so once this
+    // action's objects are mirrored there is nothing more to wait for.
+    const faultExplains = matchesBank === false && account ? await hasOutstandingFault(deps.db, account.id) : false;
+    result = { polls: attempt, outcomes, ours, bank, matchesBank, ...(faultExplains ? { faultExplains } : {}) };
 
     const seen = await objectsMirrored(deps.db, options.waitFor ?? []);
-    const done = options.until ? await options.until() : seen && matchesBank !== false;
+    const done = options.until ? await options.until() : seen && (matchesBank !== false || faultExplains);
     if (done) break;
     if (attempt < attempts) await sleepFor(deps)(options.waitMs ?? DEFAULT_SYNC.waitMs);
   }

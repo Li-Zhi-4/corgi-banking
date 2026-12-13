@@ -206,7 +206,11 @@ export function ResultNote({ result }: { result: SandboxResult | null }) {
           After sync: ledger <Money cents={result.sync.ours.ledgerCents} />, available{" "}
           <Money cents={result.sync.ours.availableCents} />
           {result.sync.matchesBank === true ? " · matches the bank ✓" : null}
-          {result.sync.matchesBank === false ? " · still catching up with the bank (it will sync shortly)" : null}
+          {result.sync.matchesBank === false
+            ? result.sync.faultExplains
+              ? " · differs from Increase because of a simulated fault (ops fixes it with Re-sync or an adjustment)"
+              : " · still catching up with the bank (it will sync shortly)"
+            : null}
         </p>
       ) : null}
       {result.duplicate ? <DuplicateOutcomePanel outcome={result.duplicate} /> : null}

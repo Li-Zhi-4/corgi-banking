@@ -6,7 +6,11 @@ import { ingestEvent } from "@/lib/increase/ingest";
 import { getBalances } from "@/lib/ledger/balances";
 import { replayForOps } from "@/lib/ops/events";
 import { type ReconDeps, runReconciliation } from "@/lib/recon/engine";
-import { openAccount } from "@/lib/sandbox/actions";
+import { armOffset } from "@/lib/faults/actions";
+import { hasOutstandingFault } from "@/lib/faults/state";
+import { resyncObject } from "@/lib/increase/ingest";
+import { LOST_WEBHOOKS_FUNDING, authorize, fund, fundWithLostWebhooks, openAccount, resetDemo, settleFinal } from "@/lib/sandbox/actions";
+import { getOpenHolds } from "@/lib/sandbox/options";
 import { OPS_ACTOR } from "./helpers/fake-faults";
 import { type TestEnv, deliver, useTestEnv } from "./helpers/env";
 import { type SandboxEnv, useSandboxEnv } from "./helpers/fake-sandbox";
@@ -68,5 +72,58 @@ describe("follow-up 6: Retry reaches an event that failed before its object was 
     expect(retried).toMatchObject({ ok: true, before: { status: "failed" }, after: { status: "applied" } });
     const account = await getCurrentAccount(e.db.db);
     expect((await getBalances(e.db.db, account!.id)).ledgerCents).toBe(20000);
+  });
+});
+
+describe("follow-up 2: drawer actions while a simulated fault is outstanding", () => {
+  const sandboxEnv = useSandboxEnv();
+
+  async function opsDeps(e: SandboxEnv) {
+    await e.db.db.insert(profiles).values({ id: OPS_ACTOR.userId, email: OPS_ACTOR.email, displayName: OPS_ACTOR.displayName, role: "ops" });
+    const deps = { ...e.deps, actor: OPS_ACTOR };
+    expect(await openAccount(deps, { name: "Corgi Coffee Co" })).toMatchObject({ ok: true });
+    expect(await fund(deps, { amountCents: 50000, sender: "Acme Payroll", availableInMinutes: null })).toMatchObject({ ok: true });
+    return deps;
+  }
+
+  it("with lost webhooks outstanding, a later action stops after one poll and blames the fault; re-sync clears it", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+    const account = (await getCurrentAccount(e.db.db))!;
+    expect(await hasOutstandingFault(e.db.db, account.id)).toBe(false);
+
+    const lost = await fundWithLostWebhooks(deps, LOST_WEBHOOKS_FUNDING);
+    expect(lost.ok).toBe(true);
+    expect(await hasOutstandingFault(e.db.db, account.id)).toBe(true);
+
+    const auth = await authorize(deps, { amountCents: 1000, merchant: "Blue Bottle Coffee" });
+    expect(auth.sync).toMatchObject({ polls: 1, matchesBank: false, faultExplains: true });
+
+    await resyncObject(e.deps, { objectType: "inbound_ach_transfer", externalId: lost.responseIds!.inbound_ach_transfer_id as string });
+    expect(await hasOutstandingFault(e.db.db, account.id)).toBe(false);
+    const [hold] = await getOpenHolds(e.db.db, account.id);
+    const settled = await settleFinal(deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 1000 });
+    expect(settled.sync).toMatchObject({ matchesBank: true });
+    expect(settled.sync?.faultExplains).toBeUndefined();
+  });
+
+  it("with an uncorrected fault-injected settlement, later actions stop early; another account's fault doesn't count", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+    const account = (await getCurrentAccount(e.db.db))!;
+    await armOffset(deps, { cents: 900 });
+    await authorize(deps, { amountCents: 8000, merchant: "Blue Bottle Coffee" });
+    const [hold] = await getOpenHolds(e.db.db, account.id);
+    await settleFinal(deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 6500 });
+    expect(await hasOutstandingFault(e.db.db, account.id)).toBe(true);
+
+    const next = await authorize(deps, { amountCents: 1000, merchant: "Blue Bottle Coffee" });
+    expect(next.sync).toMatchObject({ polls: 1, matchesBank: false, faultExplains: true });
+
+    // Reset demo archives that account; the new one has no fault of its own.
+    expect(await resetDemo(deps)).toMatchObject({ ok: true });
+    const fresh = (await getCurrentAccount(e.db.db))!;
+    expect(fresh.id).not.toBe(account.id);
+    expect(await hasOutstandingFault(e.db.db, fresh.id)).toBe(false);
   });
 });
