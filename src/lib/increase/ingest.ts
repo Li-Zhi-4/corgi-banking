@@ -716,7 +716,7 @@ async function postTransaction(tx: Tx, txn: Transaction, ctx: ApplyContext): Pro
     // PLAN E11: never drop money silently. It's posted to suspense; ops gets a case.
     await tx.execute(sql`
       insert into discrepancies (business_account_id, type, object_type, external_id, status, note)
-      values (${ctx.businessAccountId}, 'unmapped_category', 'transaction', ${txn.id}, 'open',
+      values (${ctx.businessAccountId}, 'unmapped', 'transaction', ${txn.id}, 'open',
               ${`Increase category "${txn.source.category}" has no mapping; posted to suspense`})
       on conflict (type, external_id) where status <> 'resolved' do nothing
     `);
