@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId } from "react";
+import { createContext, useActionState, useContext, useId, useMemo, useState } from "react";
 import type { SandboxActionState } from "@/app/actions/sandbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,79 @@ import { cn } from "@/lib/utils";
 /** Plain building blocks for the drawer's forms. Styling is shadcn defaults, to be restyled later. */
 
 export type FormAction = (prev: SandboxActionState, form: FormData) => Promise<SandboxResult>;
+
+/**
+ * Inside the drawer only the latest action's result is shown, in one panel pinned to the bottom of
+ * the drawer: an older result carries figures that later actions have changed, and a form can
+ * disappear once its hold or charge is gone. Starting an action replaces whatever was there.
+ */
+interface ResultSlot {
+  id: string;
+  label: string;
+  result: SandboxResult | null;
+}
+
+interface ResultSlotApi {
+  slot: ResultSlot | null;
+  start: (id: string, label: string) => void;
+  finish: (id: string, result: SandboxResult) => void;
+  clear: () => void;
+}
+
+const LatestResult = createContext<ResultSlotApi | null>(null);
+
+export function LatestResultProvider({ children }: { children: React.ReactNode }) {
+  const [slot, setSlot] = useState<ResultSlot | null>(null);
+  const api = useMemo<ResultSlotApi>(
+    () => ({
+      slot,
+      start: (id, label) => setSlot({ id, label, result: null }),
+      // Ignore a result if another action has started since.
+      finish: (id, result) => setSlot((current) => (current?.id === id ? { ...current, result } : current)),
+      clear: () => setSlot(null),
+    }),
+    [slot],
+  );
+  return (
+    <LatestResult.Provider value={api}>
+      {children}
+      <LatestResultPanel />
+    </LatestResult.Provider>
+  );
+}
+
+function LatestResultPanel() {
+  const api = useContext(LatestResult);
+  const slot = api?.slot;
+  if (!api || !slot) return null;
+  return (
+    <div className="sticky bottom-0 z-10 mx-4 mb-4 grid max-h-[50vh] shrink-0 gap-2 overflow-y-auto rounded-lg border bg-background p-3 shadow-lg">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium">{slot.result ? `Latest result: ${slot.label}` : `${slot.label}: working…`}</p>
+        {slot.result ? (
+          <Button type="button" variant="ghost" size="xs" onClick={api.clear}>
+            Dismiss
+          </Button>
+        ) : null}
+      </div>
+      {slot.result ? <ResultNote result={slot.result} /> : null}
+    </div>
+  );
+}
+
+/**
+ * One action's link to the drawer's result panel. Outside the drawer (`inPanel` false), the caller
+ * shows its own result.
+ */
+export function useResultSlot(label: string): { inPanel: boolean; start: () => void; finish: (result: SandboxResult) => void } {
+  const id = useId();
+  const api = useContext(LatestResult);
+  return {
+    inPanel: api !== null,
+    start: () => api?.start(id, label),
+    finish: (result) => api?.finish(id, result),
+  };
+}
 
 export function Field({
   label,
@@ -98,16 +171,21 @@ export function ActionForm({
   variant?: "default" | "outline" | "secondary";
   disabled?: boolean;
 }) {
-  const [state, formAction, pending] = useActionState(action, null);
+  const slot = useResultSlot(submitLabel);
+  const [state, formAction, pending] = useActionState(async (prev: SandboxActionState, form: FormData) => {
+    const result = await action(prev, form);
+    slot.finish(result);
+    return result;
+  }, null);
   return (
-    <form action={formAction} className="grid gap-3">
+    <form action={formAction} onSubmit={slot.start} className="grid gap-3">
       {children}
       <div>
         <Button type="submit" variant={variant} disabled={pending || disabled}>
           {pending ? pendingLabel : submitLabel}
         </Button>
       </div>
-      <ResultNote result={state} />
+      {!slot.inPanel && !pending ? <ResultNote result={state} /> : null}
     </form>
   );
 }

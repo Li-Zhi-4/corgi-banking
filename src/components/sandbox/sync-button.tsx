@@ -4,26 +4,31 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { syncAction } from "@/app/actions/sandbox";
 import { Button } from "@/components/ui/button";
 import type { SandboxResult } from "@/lib/sandbox/actions";
+import { useResultSlot } from "./form-parts";
 
 /** "Sync from Increase": one run of the events poller, then the page refreshes. */
 export function SyncButton({ size = "default" }: { size?: "default" | "sm" }) {
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<SandboxResult | null>(null);
+  const slot = useResultSlot("Sync from Increase");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="outline"
         size={size}
         disabled={pending}
-        onClick={() =>
+        onClick={() => {
+          slot.start();
           startTransition(async () => {
-            setResult(await syncAction());
-          })
-        }
+            const synced = await syncAction();
+            slot.finish(synced);
+            setResult(synced);
+          });
+        }}
       >
         {pending ? "Syncing…" : "Sync from Increase"}
       </Button>
-      {result ? <span className="text-xs text-muted-foreground">{result.message}</span> : null}
+      {result && !slot.inPanel && !pending ? <span className="text-xs text-muted-foreground">{result.message}</span> : null}
     </div>
   );
 }

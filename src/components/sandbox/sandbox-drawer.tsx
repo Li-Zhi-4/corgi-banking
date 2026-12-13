@@ -20,7 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { centsToInputValue, formatCents } from "@/lib/money";
 import type { DrawerOptions, OpenHold, ReplayableEvent } from "@/lib/sandbox/options";
-import { ActionForm, SelectField, TextField } from "./form-parts";
+import { ActionForm, LatestResultProvider, SelectField, TextField } from "./form-parts";
 import { SyncButton } from "./sync-button";
 
 /**
@@ -46,23 +46,25 @@ export function SandboxDrawer({ account, options }: { account: DrawerAccount | n
             (a payroll company, a merchant, a webhook delivery), then syncs from Increase so the result shows.
           </SheetDescription>
         </SheetHeader>
-        <div className="grid gap-6 px-4 pb-8">
-          <AccountSection account={account} />
-          {account && options ? (
-            <>
-              <Separator />
-              <FundSection />
-              <Separator />
-              <MerchantSection options={options} cardLast4={account.cardLast4} />
-              <Separator />
-              <IdempotencySection events={options.events} />
-              <Separator />
-              <Section title="Sync from Increase" note="Pulls any events we haven't seen. Webhooks don't reach a local server.">
-                <SyncButton />
-              </Section>
-            </>
-          ) : null}
-        </div>
+        <LatestResultProvider>
+          <div className="grid gap-6 px-4 pb-8">
+            <AccountSection account={account} />
+            {account && options ? (
+              <>
+                <Separator />
+                <FundSection />
+                <Separator />
+                <MerchantSection options={options} cardLast4={account.cardLast4} />
+                <Separator />
+                <IdempotencySection events={options.events} />
+                <Separator />
+                <Section title="Sync from Increase" note="Pulls any events we haven't seen. Webhooks don't reach a local server.">
+                  <SyncButton />
+                </Section>
+              </>
+            ) : null}
+          </div>
+        </LatestResultProvider>
       </SheetContent>
     </Sheet>
   );
