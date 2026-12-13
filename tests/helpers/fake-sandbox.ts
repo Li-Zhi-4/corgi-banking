@@ -1,8 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- fixture JSON is untyped; the fake hands it out as SDK types */
 import { afterEach, beforeEach } from "vitest";
-import { resetEnsuredProfiles } from "@/lib/auth/profile";
-import { DEV_OWNER } from "@/lib/auth/session";
+import type { Session } from "@/lib/auth/session";
+import { profiles } from "@/lib/db/schema";
+import type { ACHTransfer } from "@/lib/increase/types";
 import { handleIncreaseWebhook } from "@/lib/increase/webhook-handler";
+import { ACH_RETURN_REASONS } from "@/lib/sandbox/ach-reasons";
 import type { SandboxDeps, SandboxIncrease } from "@/lib/sandbox/types";
 import { type TestDb, assertLedgerInvariants, createTestSchema } from "./db";
 import { FakeIncrease, type Json, fixture } from "./fake-increase";
@@ -16,6 +18,56 @@ export class FakeSandbox extends FakeIncrease implements SandboxIncrease {
   private readonly pendingByCardPayment = new Map<string, string>();
   /** Simulations that should fail on their next call, by name. */
   readonly failNext = new Set<string>();
+  /** How many create calls reached the fake (after idempotency), by resource. */
+  readonly creates = { achTransfers: 0, externalAccounts: 0 };
+  private readonly byIdempotencyKey = new Map<string, string>();
+
+  readonly externalAccounts = {
+    create: async (
+      body: { account_number: string; routing_number: string; description: string; funding?: string },
+      options?: { idempotencyKey?: string },
+    ) => {
+      await Promise.resolve();
+      this.maybeFail("externalAccounts");
+      const key = options?.idempotencyKey;
+      const seen = key ? this.byIdempotencyKey.get(key) : undefined;
+      if (seen) return this.get(seen) as any;
+      this.creates.externalAccounts += 1;
+      const external = {
+        ...fixture("50-g-external_account.json"),
+        id: this.nextId("sandbox_external_account"),
+        created_at: this.now(),
+        description: body.description,
+        routing_number: body.routing_number,
+        account_number: `****${body.account_number.slice(-4)}`,
+        funding: body.funding ?? "checking",
+        idempotency_key: key ?? null,
+      };
+      this.store(external);
+      if (key) this.byIdempotencyKey.set(key, external.id);
+      return external as any;
+    },
+  };
+
+  /** Like Increase: the same Idempotency-Key returns the original transfer (SPIKE §j). */
+  override readonly achTransfers = {
+    retrieve: (id: string) => this.read<ACHTransfer>("ach_transfer", id),
+    create: async (
+      body: { account_id: string; amount: number; external_account_id?: string },
+      options?: { idempotencyKey?: string },
+    ) => {
+      await Promise.resolve(); // yield, like a network call
+      this.maybeFail("achTransfers");
+      if (body.account_id !== this.accountId) throw new Error(`Increase 404: account ${body.account_id}`);
+      const key = options?.idempotencyKey;
+      const seen = key ? this.byIdempotencyKey.get(key) : undefined;
+      if (seen) return this.get(seen) as any;
+      this.creates.achTransfers += 1;
+      const created = this.achCreate(body.amount, { idempotencyKey: key ?? null, externalAccountId: body.external_account_id });
+      if (key) this.byIdempotencyKey.set(key, created.transferId);
+      return this.get(created.transferId) as any;
+    },
+  };
 
   constructor() {
     super({ accountId: "sandbox_account_not_opened_yet" });
@@ -61,6 +113,26 @@ export class FakeSandbox extends FakeIncrease implements SandboxIncrease {
   };
 
   readonly simulations = {
+    achTransfers: {
+      submit: async (id: string) => {
+        this.maybeFail("achSubmit");
+        if (this.get(id).status !== "pending_submission") throw new Error("Increase 409: transfer is not pending submission");
+        this.achSubmit(id);
+        return this.get(id) as any;
+      },
+      settle: async (id: string) => {
+        this.maybeFail("achSettle");
+        if (this.get(id).status !== "submitted") throw new Error("Increase 409: transfer is not submitted");
+        this.achSettle(id);
+        return this.get(id) as any;
+      },
+      return: async (id: string, body?: { reason?: string }) => {
+        this.maybeFail("achReturn");
+        const reason = ACH_RETURN_REASONS.find((r) => r.reason === (body?.reason ?? "insufficient_fund"));
+        this.achReturn(id, { code: reason?.reason ?? "insufficient_fund", raw: reason?.code ?? "R01" });
+        return this.get(id) as any;
+      },
+    },
     inboundACHTransfers: {
       create: async (body: { amount: number; company_name?: string; resolve_at?: string }) => {
         this.maybeFail("inboundACHTransfers");
@@ -189,6 +261,14 @@ export class FakeSandbox extends FakeIncrease implements SandboxIncrease {
 
 export const TEST_WEBHOOK_SECRET = "drawer_test_secret_not_real";
 
+/** The signed-in owner in drawer and payment tests. Each test schema gets their profile row. */
+export const TEST_OWNER: Session = {
+  userId: "00000000-0000-4000-8000-000000000001",
+  email: "owner@example.com",
+  displayName: "Test owner",
+  role: "owner",
+};
+
 export interface SandboxEnv {
   db: TestDb;
   increase: FakeSandbox;
@@ -199,13 +279,13 @@ export interface SandboxEnv {
 export function useSandboxEnv(): () => SandboxEnv {
   let env: SandboxEnv | undefined;
   beforeEach(async () => {
-    resetEnsuredProfiles();
     const db = await createTestSchema();
+    await db.db.insert(profiles).values({ id: TEST_OWNER.userId, email: TEST_OWNER.email, displayName: TEST_OWNER.displayName, role: "owner" });
     const increase = new FakeSandbox();
     const deps: SandboxDeps = {
       db: db.db,
       increase,
-      actor: DEV_OWNER,
+      actor: TEST_OWNER,
       webhookUrl: "http://localhost:3000/api/webhooks/increase",
       webhookSecret: TEST_WEBHOOK_SECRET,
       deliverWebhook: (request) => handleIncreaseWebhook(request, { db: db.db, increase, secret: TEST_WEBHOOK_SECRET }),

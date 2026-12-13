@@ -86,7 +86,7 @@ export class FakeIncrease implements IncreaseReader {
   };
   readonly events = { list: (params?: EventListParams) => this.listEvents(params) };
 
-  private async read<T>(kind: string, id: string): Promise<T> {
+  protected async read<T>(kind: string, id: string): Promise<T> {
     await Promise.resolve(); // yield, like a network call
     this.calls.push({ kind, id, version: this.version });
     const failure = this.failures.get(id);
@@ -361,14 +361,17 @@ export class FakeIncrease implements IncreaseReader {
 
   // ---- Outbound ACH --------------------------------------------------------------------------
 
-  achCreate(amount: number) {
+  achCreate(amount: number, options: { idempotencyKey?: string | null; externalAccountId?: string } = {}) {
     const at = this.advance();
     const transferId = this.nextId("sandbox_ach_transfer");
     const pendingId = this.nextId("sandbox_pending_transaction");
+    const template = fixture("52-h-ach_transfer-12000-created.json");
     this.store({
-      ...fixture("52-h-ach_transfer-12000-created.json"),
+      ...template,
       id: transferId,
       account_id: this.accountId,
+      idempotency_key: options.idempotencyKey ?? null,
+      external_account_id: options.externalAccountId ?? template.external_account_id,
       amount,
       status: "pending_submission",
       created_at: at,
@@ -378,9 +381,9 @@ export class FakeIncrease implements IncreaseReader {
       settlement: null,
       return: null,
     });
-    const template = fixture("53-h-pending_transactions-after-create.json", 0);
+    const pendingTemplate = fixture("53-h-pending_transactions-after-create.json", 0);
     this.store({
-      ...template,
+      ...pendingTemplate,
       id: pendingId,
       account_id: this.accountId,
       amount: -amount,
@@ -391,7 +394,7 @@ export class FakeIncrease implements IncreaseReader {
       date: at.slice(0, 10),
       source: {
         category: "ach_transfer_instruction",
-        ach_transfer_instruction: { ...template.source.ach_transfer_instruction, transfer_id: transferId, amount },
+        ach_transfer_instruction: { ...pendingTemplate.source.ach_transfer_instruction, transfer_id: transferId, amount },
       },
     });
     return {
@@ -436,7 +439,7 @@ export class FakeIncrease implements IncreaseReader {
    * A return. Before settlement, Increase completes the hold and posts the intention and the
    * return at the same instant (SPIKE Q6); after settlement, only the return posts.
    */
-  achReturn(transferId: string) {
+  achReturn(transferId: string, reason: { code: string; raw: string } = { code: "insufficient_fund", raw: "R01" }) {
     const at = this.advance();
     const transfer = this.mutable(transferId);
     if (transfer.status !== "submitted") throw new Error("You may only perform this simulation on an ACH Transfer with status: submitted");
@@ -452,8 +455,8 @@ export class FakeIncrease implements IncreaseReader {
     const returnId = this.nextId("sandbox_transaction");
     const returnSource = {
       created_at: at,
-      return_reason_code: "insufficient_fund",
-      raw_return_reason_code: "R01",
+      return_reason_code: reason.code,
+      raw_return_reason_code: reason.raw,
       transfer_id: transferId,
       transaction_id: returnId,
     };

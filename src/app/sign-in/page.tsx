@@ -1,19 +1,24 @@
+import { redirect } from "next/navigation";
+import { SignInForm } from "@/components/auth/sign-in-form";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { HOME_BY_ROLE, resolveSession } from "@/lib/auth/session";
+
 export const dynamic = "force-dynamic";
 
-/** Until B4 adds Supabase Auth, every role check that has no session lands here. */
-export default function SignInPage() {
+export default async function SignInPage() {
+  const session = await resolveSession();
+  if (session) redirect(HOME_BY_ROLE[session.role]);
   return (
-    <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-3 p-8">
-      <h1 className="text-xl font-semibold">Sign-in arrives in B4</h1>
-      <p className="text-sm text-muted-foreground">
-        Corgi Banking doesn&apos;t have sign-in yet, so there&apos;s nothing to show here.
-      </p>
-      {process.env.NODE_ENV === "development" ? (
-        <p className="text-sm text-muted-foreground">
-          Developing locally? Run <code className="font-mono">pnpm dev:local</code>: against the local test database it signs
-          you in as a stand-in owner.
-        </p>
-      ) : null}
+    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center p-8">
+      <Card>
+        <CardHeader>
+          <CardTitle>Sign in to Corgi Banking</CardTitle>
+          <CardDescription>Business owners land on their account; ops reviewers on the ops console.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SignInForm />
+        </CardContent>
+      </Card>
     </main>
   );
 }

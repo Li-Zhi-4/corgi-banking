@@ -14,6 +14,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:test": "MIGRATE_TARGET=test drizzle-kit migrate",
     "spike": "tsx scripts/spike.ts",
+    "seed": "tsx scripts/seed.ts",
     "sandbox:run": "tsx scripts/sandbox-run.ts"
   },
   "dependencies": {

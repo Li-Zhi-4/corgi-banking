@@ -1,3 +1,4 @@
+import { SignedInAs } from "@/components/auth/sign-out-button";
 import { OwnerNav } from "@/components/owner/owner-nav";
 import { SandboxDrawer } from "@/components/sandbox/sandbox-drawer";
 import { AutoSync, SyncButton } from "@/components/sandbox/sync-button";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function OwnerLayout({ children }: LayoutProps<"/app">) {
-  const { db, account } = await loadOwner();
+  const { session, db, account } = await loadOwner();
   const [options, balances] = account
     ? await Promise.all([getDrawerOptions(db, account.id), getBalances(db, account.id)])
     : [null, null];
@@ -27,6 +28,7 @@ export default async function OwnerLayout({ children }: LayoutProps<"/app">) {
           </div>
           <div className="flex items-center gap-2">
             {account ? <SyncButton size="sm" /> : null}
+            <SignedInAs session={session} />
             <SandboxDrawer account={account ? { name: account.name, cardLast4: account.card?.last4 ?? null } : null} options={options} />
           </div>
         </div>

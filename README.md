@@ -40,8 +40,13 @@ _To be added._
 
 ## 10. How to run locally
 
-_To be added._
+_More to be added._
+
+- Sign-in is Supabase Auth (email and password); the role (`owner` or `ops`) is in `profiles`.
+- `pnpm seed --db=supabase` (or `--db=local` for `pnpm dev:local`) creates one owner and two ops users with the Supabase admin API. Their generated passwords go to `.env.seed.local`, which is git-ignored.
 
 ## 11. Known limitations
 
-_To be added._
+_More to be added._
+
+- **Plaid access tokens are stored in plain text** in `external_accounts.plaid_access_token`. This is acceptable only because everything here is Plaid **sandbox**. A real deployment would encrypt them at rest (or keep them in a secrets store) and restrict who can read the column. They are never sent to the browser, logged or written to the audit log.

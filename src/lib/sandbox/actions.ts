@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { APIError } from "increase";
-import { ensureProfile } from "@/lib/auth/profile";
 import { type CurrentAccount, getCurrentAccount } from "@/lib/accounts/current";
 import type { Executor } from "@/lib/db/client";
 import {
   auditLog,
   businessAccounts,
+  outboundPayments,
   cards,
   externalObjects,
   journalEntries,
@@ -21,7 +21,9 @@ import { signIncreaseWebhook } from "@/lib/increase/verify";
 import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
 import { type Balances, getBalances, getHoldState } from "@/lib/ledger/balances";
 import { formatCents } from "@/lib/money";
-import type { SandboxDeps } from "./types";
+import { paymentStateFromTransfer } from "@/lib/payments/status";
+import { ACH_RETURN_REASONS } from "./ach-reasons";
+import type { AchReturnReason, SandboxDeps } from "./types";
 
 /**
  * The Sandbox drawer ("Simulated outside world", PLAN §A). Each action simulates something outside
@@ -78,7 +80,7 @@ export class SandboxInputError extends Error {
 
 const DEFAULT_SYNC = { attempts: 6, waitMs: 1000 };
 
-const sleepFor = (deps: SandboxDeps) => deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+const sleepFor = (deps: Pick<SandboxDeps, "sleep">) => deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 const nowOf = (deps: SandboxDeps) => (deps.now ? deps.now() : new Date());
 
 /** Increase errors as status and message only. Never the request, which can carry account numbers. */
@@ -105,7 +107,6 @@ function requireCard(account: CurrentAccount) {
 }
 
 async function recordIntent(deps: SandboxDeps, action: string, params: Record<string, unknown>): Promise<number> {
-  await ensureProfile(deps.db, deps.actor);
   const [intent] = await deps.db
     .insert(simulationIntents)
     .values({ action, params, actorId: deps.actor.userId })
@@ -124,7 +125,6 @@ async function audit(
   before: Record<string, unknown> | null,
   after: Record<string, unknown>,
 ): Promise<void> {
-  await ensureProfile(deps.db, deps.actor);
   await deps.db.insert(auditLog).values({
     actorId: deps.actor.userId,
     actorRole: deps.actor.role,
@@ -136,7 +136,7 @@ async function audit(
   });
 }
 
-async function bankBalance(deps: SandboxDeps, increaseAccountId: string) {
+async function bankBalance(deps: Pick<SandboxDeps, "increase">, increaseAccountId: string) {
   try {
     const b = await deps.increase.accounts.balance(increaseAccountId);
     return { currentCents: b.current_balance, availableCents: b.available_balance };
@@ -167,7 +167,7 @@ async function objectsMirrored(exec: Executor, ids: string[]): Promise<boolean> 
  * events a moment after the call that caused them, so the first poll can come up short.
  */
 export async function syncFromIncrease(
-  deps: SandboxDeps,
+  deps: Pick<SandboxDeps, "db" | "increase" | "sleep">,
   account: Pick<CurrentAccount, "id" | "increaseAccountId"> | null,
   options: { waitFor?: string[]; until?: () => Promise<boolean>; attempts?: number; waitMs?: number } = {},
 ): Promise<SyncResult> {
@@ -199,6 +199,8 @@ interface SimulationSpec<T> {
   responseIds: (response: T) => Record<string, unknown>;
   /** Increase objects the sync should wait to see. */
   waitFor: (response: T) => string[];
+  /** Optional extra condition for the sync to stop, checked with the objects seen and balances matching. */
+  until?: (response: T) => () => Promise<boolean>;
   /** Worded after the sync, so it can describe the state the action left. */
   message: (response: T) => string | Promise<string>;
 }
@@ -218,7 +220,14 @@ async function simulate<T>(deps: SandboxDeps, spec: SimulationSpec<T>): Promise<
   }
   const responseIds = spec.responseIds(response);
   await recordResponse(deps, intentId, responseIds);
-  const sync = await syncFromIncrease(deps, spec.account, { waitFor: spec.waitFor(response).filter(Boolean) });
+  const waitFor = spec.waitFor(response).filter(Boolean);
+  const extra = spec.until?.(response);
+  const sync = await syncFromIncrease(deps, spec.account, {
+    waitFor,
+    until: extra
+      ? async () => (await objectsMirrored(deps.db, waitFor)) && (await extra())
+      : undefined,
+  });
   await audit(deps, spec.action, spec.account.id, { balances: before }, {
     intent_id: intentId,
     increase_response_ids: responseIds,
@@ -649,6 +658,79 @@ export async function refundCharge(deps: SandboxDeps, input: { transactionId: st
       responseIds: (r) => ({ transaction_id: r.id }),
       waitFor: (r) => [r.id],
       message: (r) => `${settlement.description ?? "The merchant"} refunded ${formatCents(r.amount)}.`,
+    });
+  });
+}
+
+// ---------- ACH network (outbound payments) ----------
+
+async function requirePayment(deps: SandboxDeps, account: CurrentAccount, paymentId: string) {
+  const [payment] = await deps.db
+    .select()
+    .from(outboundPayments)
+    .where(and(eq(outboundPayments.id, paymentId), eq(outboundPayments.businessAccountId, account.id)))
+    .limit(1);
+  if (!payment?.increaseAchTransferId) throw new SandboxInputError("Pick an outbound payment on this account.");
+  return { ...payment, increaseAchTransferId: payment.increaseAchTransferId };
+}
+
+/** Stop syncing once our payment row shows the transfer's new state (its events have been ingested). */
+function paymentCaughtUp(deps: SandboxDeps, paymentId: string, transfer: Parameters<typeof paymentStateFromTransfer>[0]) {
+  const expected = paymentStateFromTransfer(transfer);
+  return async () => {
+    const [row] = await deps.db
+      .select({ status: outboundPayments.status, increaseStatus: outboundPayments.increaseStatus })
+      .from(outboundPayments)
+      .where(eq(outboundPayments.id, paymentId));
+    return row?.status === expected.status && row.increaseStatus === expected.increaseStatus;
+  };
+}
+
+type AchStep = "submit" | "settle" | "return";
+
+/**
+ * The ACH network acting on an outbound payment (simulated): submit it to the network, settle it, or
+ * return it with a reason. Increase only returns a transfer once it's submitted (SPIKE Q6), so the
+ * drawer offers Return only then. A return before settlement completes the hold and posts −X and +X
+ * at the same instant; ingestion converges the transfer as one unit, so they land together.
+ */
+export async function achNetwork(
+  deps: SandboxDeps,
+  input: { paymentId: string; step: AchStep; reason?: AchReturnReason },
+): Promise<SandboxResult> {
+  const action = `ach_transfer_${input.step}`;
+  return guarded(action, async () => {
+    const account = await requireAccount(deps);
+    const payment = await requirePayment(deps, account, input.paymentId);
+    const transferId = payment.increaseAchTransferId;
+    const reason = input.reason ?? "insufficient_fund";
+    const params: Record<string, unknown> = { ach_transfer_id: transferId, payment_id: payment.id };
+    if (input.step === "return") params.reason = reason;
+    const amount = formatCents(payment.amountCents);
+    return simulate(deps, {
+      action,
+      params,
+      account,
+      call: () =>
+        input.step === "submit"
+          ? deps.increase.simulations.achTransfers.submit(transferId)
+          : input.step === "settle"
+            ? deps.increase.simulations.achTransfers.settle(transferId, {})
+            : deps.increase.simulations.achTransfers.return(transferId, { reason }),
+      responseIds: (t) => ({
+        ach_transfer_id: t.id,
+        status: t.status,
+        transaction_id: t.transaction_id ?? null,
+        return_transaction_id: t.return?.transaction_id ?? null,
+      }),
+      waitFor: (t) => [t.transaction_id ?? "", t.return?.transaction_id ?? ""],
+      until: (t) => paymentCaughtUp(deps, payment.id, t),
+      message: (t) => {
+        if (input.step === "submit") return `The ACH network accepted the ${amount} payment: it's submitted. Balances don't change yet.`;
+        if (input.step === "settle") return `The ${amount} payment settled: the hold became a posted −${amount}.`;
+        const code = t.return?.raw_return_reason_code ?? ACH_RETURN_REASONS.find((r) => r.reason === reason)?.code ?? reason;
+        return `The receiving bank returned the ${amount} payment (${code}). The money is back.`;
+      },
     });
   });
 }

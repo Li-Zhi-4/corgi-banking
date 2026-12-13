@@ -1,4 +1,6 @@
 import { parseDollarsToCents } from "@/lib/money";
+import { isAchReturnReason } from "./ach-reasons";
+import type { AchReturnReason } from "./types";
 
 /**
  * Reads the drawer's form fields. Amounts are typed in dollars and parsed to integer cents as text
@@ -87,4 +89,36 @@ export function parseEvent(form: FormData): Parsed<{ eventId: string }> {
   const eventId = text(form, "eventId");
   if (!eventId || eventId.length > 200) return { ok: false, message: "Pick a stored event." };
   return { ok: true, value: { eventId } };
+}
+
+export function parsePayment(form: FormData): Parsed<{ paymentId: string }> {
+  const paymentId = text(form, "paymentId");
+  if (!paymentId || paymentId.length > 64) return { ok: false, message: "Pick an outbound payment." };
+  return { ok: true, value: { paymentId } };
+}
+
+export function parseAchReturn(form: FormData): Parsed<{ paymentId: string; reason: AchReturnReason }> {
+  const payment = parsePayment(form);
+  if (!payment.ok) return payment;
+  const reason = text(form, "reason");
+  if (!isAchReturnReason(reason)) return { ok: false, message: "Pick a return reason." };
+  return { ok: true, value: { paymentId: payment.value.paymentId, reason } };
+}
+
+/** The owner's Send ACH payment form. */
+export function parseSendPayment(
+  form: FormData,
+): Parsed<{ idempotencyKey: string; amountCents: number; externalAccountId: string; memo: string }> {
+  const idempotencyKey = text(form, "idempotencyKey");
+  if (!idempotencyKey || idempotencyKey.length > 64) return { ok: false, message: "This form has expired. Reload the page and try again." };
+  const amountCents = amount(form);
+  if (!amountCents) return { ok: false, message: AMOUNT_HELP };
+  const externalAccountId = text(form, "externalAccountId");
+  if (!externalAccountId || externalAccountId.length > 64) return { ok: false, message: "Pick a linked bank account to pay." };
+  const memo = text(form, "memo");
+  // An ACH freeform addenda carries up to 80 printable characters.
+  if (memo.length > 80 || !/^[\x20-\x7E]*$/.test(memo)) {
+    return { ok: false, message: "Keep the memo to 80 plain characters (letters, numbers and punctuation)." };
+  }
+  return { ok: true, value: { idempotencyKey, amountCents, externalAccountId, memo } };
 }

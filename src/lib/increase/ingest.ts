@@ -15,6 +15,7 @@ import { toSafeInteger } from "@/lib/ledger/balances";
 import { type PendingSnapshot, convergeHold } from "@/lib/ledger/holds";
 import { mapTransactionCategory, transactionLines } from "@/lib/ledger/mapping";
 import { postJournal } from "@/lib/ledger/post-journal";
+import { convergeOutboundPayment } from "@/lib/payments/status";
 import type {
   ACHTransfer,
   CardPayment,
@@ -468,6 +469,8 @@ async function fetchUnitRecords(tx: Tx, increase: IncreaseReader, ctx: ApplyCont
       const transfer = await increase.achTransfers.retrieve(unit.id);
       assertSameAccount(ctx, transfer.account_id, `ACH transfer ${unit.id}`);
       await updateMirror(tx, rowId, "ach_transfer", transfer);
+      // The owner's payment status moves in the same commit as its hold and postings.
+      await convergeOutboundPayment(tx, ctx.businessAccountId, transfer);
       return achTransferRecords(transfer);
     }
     case "inbound_ach_transfer": {

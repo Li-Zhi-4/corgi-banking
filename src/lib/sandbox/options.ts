@@ -5,7 +5,8 @@ import { toIso, toNullableIso, toNullableString, toSafeInteger } from "@/lib/db/
 /**
  * What the Sandbox drawer offers for the current account, so it only offers valid actions (PLAN
  * risk 5): open card holds to settle, reverse, increment or expire; settled charges with something
- * left to refund; and stored events to replay or duplicate. Amounts are ledger sums.
+ * left to refund; outbound ACH payments the network can still submit, settle or return; and stored
+ * events to replay or duplicate. Amounts are ledger sums.
  */
 
 export interface OpenHold {
@@ -39,10 +40,43 @@ export interface ReplayableEvent {
   sourceCategory: string | null;
 }
 
+/** An outbound ACH payment the ACH network can still act on (not returned, rejected or canceled). */
+export interface OutboundPaymentOption {
+  paymentId: string;
+  amountCents: number;
+  payee: string;
+  /** Increase's status: `pending_submission`, `submitted`, … */
+  increaseStatus: string | null;
+  settled: boolean;
+  createdAt: string;
+}
+
 export interface DrawerOptions {
   openHolds: OpenHold[];
   settledCharges: SettledCharge[];
+  outboundPayments: OutboundPaymentOption[];
   events: ReplayableEvent[];
+}
+
+export async function getOutboundPaymentOptions(exec: Executor, businessAccountId: string): Promise<OutboundPaymentOption[]> {
+  const rows = await exec.execute<Record<string, unknown>>(sql`
+    select p.id, p.amount_cents, p.increase_status, p.settled_at, p.created_at, x.institution_name, x.mask
+      from outbound_payments p
+      join external_accounts x on x.id = p.external_account_id
+     where p.business_account_id = ${businessAccountId}
+       and p.increase_ach_transfer_id is not null
+       and p.status in ('pending', 'completed')
+     order by p.created_at desc
+     limit 25
+  `);
+  return rows.map((r) => ({
+    paymentId: String(r.id),
+    amountCents: toSafeInteger(r.amount_cents),
+    payee: `${toNullableString(r.institution_name) ?? "Linked bank"} ••${toNullableString(r.mask) ?? "????"}`,
+    increaseStatus: toNullableString(r.increase_status),
+    settled: r.settled_at !== null,
+    createdAt: toIso(r.created_at),
+  }));
 }
 
 export async function getOpenHolds(exec: Executor, businessAccountId: string): Promise<OpenHold[]> {
@@ -134,10 +168,11 @@ export async function getReplayableEvents(exec: Executor, businessAccountId: str
 }
 
 export async function getDrawerOptions(exec: Executor, businessAccountId: string): Promise<DrawerOptions> {
-  const [openHolds, settledCharges, events] = await Promise.all([
+  const [openHolds, settledCharges, outboundPayments, events] = await Promise.all([
     getOpenHolds(exec, businessAccountId),
     getSettledCharges(exec, businessAccountId),
+    getOutboundPaymentOptions(exec, businessAccountId),
     getReplayableEvents(exec, businessAccountId),
   ]);
-  return { openHolds, settledCharges, events };
+  return { openHolds, settledCharges, outboundPayments, events };
 }

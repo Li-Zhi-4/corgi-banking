@@ -11,15 +11,25 @@ import type { CardRefundCreateParams } from "increase/resources/simulations/card
 import type { CardReversalCreateParams } from "increase/resources/simulations/card-reversals";
 import type { CardSettlementCreateParams } from "increase/resources/simulations/card-settlements";
 import type { InboundACHTransferCreateParams } from "increase/resources/simulations/inbound-ach-transfers";
+import type { ACHTransferCreateParams } from "increase/resources/ach-transfers";
+import type { ExternalAccount, ExternalAccountCreateParams } from "increase/resources/external-accounts";
+import type { ACHTransferReturnParams, ACHTransferSettleParams } from "increase/resources/simulations/ach-transfers";
 import type { Db } from "@/lib/db/client";
 import type { Session } from "@/lib/auth/session";
-import type { CardPayment, InboundACHTransfer, IncreaseReader, Transaction } from "@/lib/increase/types";
+import type { ACHTransfer, CardPayment, InboundACHTransfer, IncreaseReader, Transaction } from "@/lib/increase/types";
 
-export type { Account, AccountNumber, BalanceLookup, Card, CardAuthorizationCreateResponse };
+export type { Account, AccountNumber, BalanceLookup, Card, CardAuthorizationCreateResponse, ExternalAccount };
+
+/** Per-request options; `idempotencyKey` is sent as Increase's `Idempotency-Key` header. */
+export interface IncreaseRequestOptions {
+  idempotencyKey?: string;
+}
+
+export type AchReturnReason = NonNullable<ACHTransferReturnParams["reason"]>;
 
 /**
  * The part of the Increase SDK the Sandbox drawer uses: ingestion's reads, plus opening accounts, the
- * balance endpoint and the card and ACH network simulations. The real client (`getIncrease()`)
+ * balance endpoint, External Accounts and outbound ACH, and the card and ACH network simulations. The real client (`getIncrease()`)
  * satisfies it structurally; tests pass a fake that steps the sandbox's state.
  */
 export interface SandboxIncrease extends IncreaseReader {
@@ -29,7 +39,18 @@ export interface SandboxIncrease extends IncreaseReader {
   };
   accountNumbers: { create(body: AccountNumberCreateParams): PromiseLike<AccountNumber> };
   cards: { create(body: CardCreateParams): PromiseLike<Card> };
+  externalAccounts: {
+    create(body: ExternalAccountCreateParams, options?: IncreaseRequestOptions): PromiseLike<ExternalAccount>;
+  };
+  achTransfers: IncreaseReader["achTransfers"] & {
+    create(body: ACHTransferCreateParams, options?: IncreaseRequestOptions): PromiseLike<ACHTransfer>;
+  };
   simulations: {
+    achTransfers: {
+      submit(achTransferId: string): PromiseLike<ACHTransfer>;
+      settle(achTransferId: string, body?: ACHTransferSettleParams): PromiseLike<ACHTransfer>;
+      return(achTransferId: string, body?: ACHTransferReturnParams): PromiseLike<ACHTransfer>;
+    };
     inboundACHTransfers: { create(body: InboundACHTransferCreateParams): PromiseLike<InboundACHTransfer> };
     cardAuthorizations: { create(body: CardAuthorizationCreateParams): PromiseLike<CardAuthorizationCreateResponse> };
     cardSettlements: { create(body: CardSettlementCreateParams): PromiseLike<Transaction> };

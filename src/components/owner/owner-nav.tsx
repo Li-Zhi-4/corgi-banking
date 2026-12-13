@@ -9,6 +9,7 @@ const LINKS = [
   { href: "/app/history", label: "History" },
   { href: "/app/card", label: "Card" },
   { href: "/app/incoming", label: "Incoming funds" },
+  { href: "/app/payments", label: "Payments" },
 ] as const;
 
 export function OwnerNav() {

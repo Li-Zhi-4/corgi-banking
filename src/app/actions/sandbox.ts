@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import {
   type SandboxResult,
+  achNetwork,
   authorize,
   describeError,
   expireAuthorization,
@@ -21,12 +22,14 @@ import {
 import { appSandboxDeps } from "@/lib/sandbox/app-deps";
 import {
   type Parsed,
+  parseAchReturn,
   parseAuthorize,
   parseEvent,
   parseFund,
   parseHold,
   parseIncrement,
   parseOpenAccount,
+  parsePayment,
   parseRefund,
   parseReverse,
   parseSettle,
@@ -100,6 +103,18 @@ export async function expireAction(_prev: SandboxActionState, form: FormData): P
 
 export async function refundAction(_prev: SandboxActionState, form: FormData): Promise<SandboxResult> {
   return run("card_refund", form, parseRefund, refundCharge);
+}
+
+export async function achSubmitAction(_prev: SandboxActionState, form: FormData): Promise<SandboxResult> {
+  return run("ach_transfer_submit", form, parsePayment, (deps, input) => achNetwork(deps, { ...input, step: "submit" }));
+}
+
+export async function achSettleAction(_prev: SandboxActionState, form: FormData): Promise<SandboxResult> {
+  return run("ach_transfer_settle", form, parsePayment, (deps, input) => achNetwork(deps, { ...input, step: "settle" }));
+}
+
+export async function achReturnAction(_prev: SandboxActionState, form: FormData): Promise<SandboxResult> {
+  return run("ach_transfer_return", form, parseAchReturn, (deps, input) => achNetwork(deps, { ...input, step: "return" }));
 }
 
 export async function replayAction(_prev: SandboxActionState, form: FormData): Promise<SandboxResult> {

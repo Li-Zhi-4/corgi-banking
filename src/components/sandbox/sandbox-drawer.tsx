@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import {
+  achReturnAction,
+  achSettleAction,
+  achSubmitAction,
   authorizeAction,
   expireAction,
   fundAction,
@@ -19,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { centsToInputValue, formatCents } from "@/lib/money";
-import type { DrawerOptions, OpenHold, ReplayableEvent } from "@/lib/sandbox/options";
+import { ACH_RETURN_REASONS } from "@/lib/sandbox/ach-reasons";
+import type { DrawerOptions, OpenHold, OutboundPaymentOption, ReplayableEvent } from "@/lib/sandbox/options";
 import { ActionForm, LatestResultProvider, SelectField, TextField } from "./form-parts";
 import { SyncButton } from "./sync-button";
 
@@ -55,6 +59,8 @@ export function SandboxDrawer({ account, options }: { account: DrawerAccount | n
                 <FundSection />
                 <Separator />
                 <MerchantSection options={options} cardLast4={account.cardLast4} />
+                <Separator />
+                <AchNetworkSection payments={options.outboundPayments} />
                 <Separator />
                 <IdempotencySection events={options.events} />
                 <Separator />
@@ -223,6 +229,69 @@ function MerchantSection({ options, cardLast4 }: { options: DrawerOptions; cardL
           </ActionForm>
         </SubSection>
       ) : null}
+    </Section>
+  );
+}
+
+const paymentLabel = (p: OutboundPaymentOption) =>
+  `${formatCents(p.amountCents)} to ${p.payee} · ${p.settled ? "settled" : (p.increaseStatus ?? "pending").replaceAll("_", " ")}`;
+
+function AchNetworkSection({ payments }: { payments: OutboundPaymentOption[] }) {
+  const [paymentId, setPaymentId] = useState(payments[0]?.paymentId ?? "");
+  const selected = payments.find((p) => p.paymentId === paymentId) ?? payments[0];
+  const [reason, setReason] = useState<string>(ACH_RETURN_REASONS[0].reason);
+  if (!selected) {
+    return (
+      <Section title="ACH network" note="The ACH network submits, settles or returns the business's outbound payments.">
+        <p className="text-xs text-muted-foreground">No outbound payments yet. Send one from Payments.</p>
+      </Section>
+    );
+  }
+  const id = selected.paymentId;
+  const canSubmit = selected.increaseStatus === "pending_submission";
+  const submitted = selected.increaseStatus === "submitted";
+  return (
+    <Section title="ACH network" note="The ACH network submits, settles or returns the business's outbound payments.">
+      <SelectField
+        label="Payment"
+        name="payment"
+        value={id}
+        onChange={setPaymentId}
+        options={payments.map((p) => ({ value: p.paymentId, label: paymentLabel(p) }))}
+      />
+      <div className="grid gap-4">
+        <div className="grid gap-2">
+          <p className="text-sm font-medium">Submit</p>
+          <p className="text-xs text-muted-foreground">Increase sends the transfer to the network. Balances don&apos;t change.</p>
+          <ActionForm action={achSubmitAction} submitLabel="Submit" pendingLabel="Submitting…" variant="outline" disabled={!canSubmit}>
+            <input type="hidden" name="paymentId" value={id} />
+          </ActionForm>
+        </div>
+        <div className="grid gap-2">
+          <p className="text-sm font-medium">Settle</p>
+          <p className="text-xs text-muted-foreground">The hold becomes a posted debit. Needs Submit first.</p>
+          <ActionForm action={achSettleAction} submitLabel="Settle" pendingLabel="Settling…" variant="outline" disabled={!submitted || selected.settled}>
+            <input type="hidden" name="paymentId" value={id} />
+          </ActionForm>
+        </div>
+        <div className="grid gap-2">
+          <p className="text-sm font-medium">Return</p>
+          <p className="text-xs text-muted-foreground">
+            The receiving bank sends it back. Increase only returns a submitted transfer; before settlement it posts −X and +X at
+            the same moment.
+          </p>
+          <ActionForm action={achReturnAction} submitLabel="Return" pendingLabel="Returning…" variant="outline" disabled={!submitted}>
+            <input type="hidden" name="paymentId" value={id} />
+            <SelectField
+              label="Reason"
+              name="reason"
+              value={reason}
+              onChange={setReason}
+              options={ACH_RETURN_REASONS.map((r) => ({ value: r.reason, label: `${r.code} · ${r.label}` }))}
+            />
+          </ActionForm>
+        </div>
+      </div>
     </Section>
   );
 }
