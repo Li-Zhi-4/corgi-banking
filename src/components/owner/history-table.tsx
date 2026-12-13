@@ -10,7 +10,7 @@ import { StatusChip } from "./status-chip";
 export const rowAnchor = (key: string) => `row-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
 /** The Amount column shows only money that moved; a hold released with no charge shows a dash. */
-function Amount({ row }: { row: HistoryRow }) {
+export function RowAmount({ row }: { row: HistoryRow }) {
   if (row.status === "Incoming" && row.notInLedgerCents !== null) {
     return <Money cents={row.notInLedgerCents} signed className="text-muted-foreground" />;
   }
@@ -22,7 +22,7 @@ function Amount({ row }: { row: HistoryRow }) {
   return <Money cents={row.postedCents} signed />;
 }
 
-function Detail({ row, href }: { row: HistoryRow; href: (key: string) => string }) {
+export function RowDetail({ row, href }: { row: HistoryRow; href: (key: string) => string }) {
   const parts: React.ReactNode[] = [];
   if (row.status === "Declined") parts.push("Declined by the bank · no balance effect");
   if (row.status === "Incoming")
@@ -78,7 +78,20 @@ function Detail({ row, href }: { row: HistoryRow; href: (key: string) => string 
   );
 }
 
-export function HistoryTable({ rows, linkBase = "" }: { rows: HistoryRow[]; linkBase?: string }) {
+/**
+ * Where a row's sheet opens: an outbound payment by its Increase ACH transfer (`?payment=`, the
+ * richer payment sheet), anything else by its row key (`?row=`).
+ */
+function sheetHref(sheetBase: string, row: HistoryRow): string {
+  if (row.kind === "ach_out" && row.key.startsWith("ach:")) return `${sheetBase}${sheetBase.includes("?") ? "&" : "?"}payment=${encodeURIComponent(row.key.slice("ach:".length))}`;
+  return `${sheetBase}${sheetBase.includes("?") ? "&" : "?"}row=${encodeURIComponent(row.key)}`;
+}
+
+/**
+ * Money movements, newest first. With `sheetBase`, every row opens its details in the right-hand
+ * sheet: the whole row is clickable.
+ */
+export function HistoryTable({ rows, linkBase = "", sheetBase }: { rows: HistoryRow[]; linkBase?: string; sheetBase?: string }) {
   const href = (key: string) => `${linkBase}#${rowAnchor(key)}`;
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">No money has moved yet.</p>;
   return (
@@ -93,12 +106,31 @@ export function HistoryTable({ rows, linkBase = "" }: { rows: HistoryRow[]; link
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row) => (
-          <TableRow key={row.key} id={rowAnchor(row.key)} className={cn("scroll-mt-24 target:bg-muted", row.greyed && "opacity-50")}>
+        {rows.map((row) => {
+          const rowHref = sheetBase ? sheetHref(sheetBase, row) : null;
+          const description = row.kind === "refund" ? `Refund · ${row.description}` : row.description;
+          return (
+          <TableRow
+            key={row.key}
+            id={rowAnchor(row.key)}
+            className={cn("scroll-mt-24 target:bg-muted", row.greyed && "opacity-50", rowHref && "relative cursor-pointer")}
+          >
             <TableCell>
               <LocalTime iso={row.startedAt} />
             </TableCell>
-            <TableCell className="font-medium">{row.kind === "refund" ? `Refund · ${row.description}` : row.description}</TableCell>
+            <TableCell className="font-medium">
+              {rowHref ? (
+                <Link
+                  href={rowHref}
+                  scroll={false}
+                  className="after:absolute after:inset-0 hover:text-[#cc4a00] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-[#cc4a00]"
+                >
+                  {description}
+                </Link>
+              ) : (
+                description
+              )}
+            </TableCell>
             <TableCell>
               <span className="flex flex-wrap gap-1">
                 {row.chips.map((chip) => (
@@ -107,13 +139,14 @@ export function HistoryTable({ rows, linkBase = "" }: { rows: HistoryRow[]; link
               </span>
             </TableCell>
             <TableCell className="text-right">
-              <Amount row={row} />
+              <RowAmount row={row} />
             </TableCell>
             <TableCell className="whitespace-normal">
-              <Detail row={row} href={href} />
+              <RowDetail row={row} href={href} />
             </TableCell>
           </TableRow>
-        ))}
+          );
+        })}
       </TableBody>
     </Table>
   );

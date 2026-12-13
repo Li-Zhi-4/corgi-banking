@@ -78,6 +78,18 @@ export async function getPayment(exec: Executor, businessAccountId: string, paym
   return row ? toRow(row) : null;
 }
 
+/** The payment behind an Increase ACH transfer ID: History rows are keyed by the transfer. */
+export async function getPaymentByTransferId(exec: Executor, businessAccountId: string, transferId: string): Promise<PaymentRow | null> {
+  if (!/^[A-Za-z0-9_]{1,100}$/.test(transferId)) return null;
+  const [row] = await exec
+    .select(columns)
+    .from(outboundPayments)
+    .innerJoin(externalAccounts, eq(externalAccounts.id, outboundPayments.externalAccountId))
+    .where(and(eq(outboundPayments.businessAccountId, businessAccountId), eq(outboundPayments.increaseAchTransferId, transferId)))
+    .limit(1);
+  return row ? toRow(row) : null;
+}
+
 export interface PaymentJournal {
   id: number;
   kind: string;

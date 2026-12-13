@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { CardTimeline } from "@/components/owner/card-timeline";
-import { Badge } from "@/components/ui/badge";
+import { StatusPill } from "@/components/owner/status-pill";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCardTimelines } from "@/lib/activity/card-timeline";
 import { loadOwner } from "@/lib/owner/load";
@@ -21,7 +21,7 @@ export default async function CardPage() {
           <CardTitle className="text-xl tracking-widest">•••• •••• •••• {card?.last4 ?? "????"}</CardTitle>
           <CardDescription className="flex items-center gap-2">
             {card?.expMonth && card.expYear ? `Expires ${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}` : null}
-            {card?.status ? <Badge variant="outline">{card.status}</Badge> : null}
+            {card?.status ? <StatusPill label={card.status === "active" ? "Active" : card.status} /> : null}
           </CardDescription>
         </CardHeader>
       </Card>

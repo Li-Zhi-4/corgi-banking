@@ -1,5 +1,6 @@
 "use client";
 
+import { FlaskConical } from "lucide-react";
 import { useState } from "react";
 import {
   achReturnAction,
@@ -18,7 +19,6 @@ import {
   settleAction,
 } from "@/app/actions/sandbox";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { centsToInputValue, formatCents } from "@/lib/money";
@@ -51,7 +51,18 @@ export function SandboxDrawer({
 }) {
   return (
     <Sheet>
-      <SheetTrigger render={<Button variant="outline" />}>Sandbox controls</SheetTrigger>
+      <SheetTrigger
+        render={
+          <button
+            type="button"
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-dashed border-[#cc4a00] bg-white px-4 text-sm font-medium text-[#30313d] hover:bg-[#fff7ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#cc4a00]"
+          />
+        }
+      >
+        <FlaskConical className="size-[18px] text-[#cc4a00]" strokeWidth={1.75} aria-hidden />
+        Sandbox controls
+        <span className="rounded-full bg-[#ffedd5] px-2 py-0.5 text-[11px] font-medium text-[#7e2a0c]">Simulated</span>
+      </SheetTrigger>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg data-[side=right]:sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>Simulated outside world</SheetTitle>

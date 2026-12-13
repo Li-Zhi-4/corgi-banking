@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge";
+import { StatusPill } from "./status-pill";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CardPaymentTimeline, TimelineStep } from "@/lib/activity/card-timeline";
 import { cn } from "@/lib/utils";
@@ -51,8 +51,8 @@ export function CardTimeline({ timeline }: { timeline: CardPaymentTimeline }) {
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           {timeline.description}
-          {timeline.declined ? <Badge variant="outline">Declined</Badge> : null}
-          {!timeline.declined && timeline.holdExpiresAt ? <Badge variant="secondary">Hold</Badge> : null}
+          {timeline.declined ? <StatusPill label="Declined" /> : null}
+          {!timeline.declined && timeline.holdExpiresAt ? <StatusPill label="Hold" /> : null}
         </CardTitle>
         <CardDescription>
           Started <LocalTime iso={timeline.startedAt} />

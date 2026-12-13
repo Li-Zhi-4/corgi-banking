@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Badge } from "@/components/ui/badge";
+import { StatusPill } from "@/components/owner/status-pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { IncomingStatus } from "@/lib/activity/incoming";
 import { getIncomingFunds } from "@/lib/activity/incoming";
@@ -10,11 +10,11 @@ import { loadOwner } from "@/lib/owner/load";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const STATUS: Record<IncomingStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-  pending: { label: "Pending", variant: "secondary" },
-  available: { label: "Available", variant: "default" },
-  declined: { label: "Declined", variant: "outline" },
-  returned: { label: "Returned", variant: "destructive" },
+const STATUS: Record<IncomingStatus, { label: string }> = {
+  pending: { label: "Pending" },
+  available: { label: "Available" },
+  declined: { label: "Declined" },
+  returned: { label: "Returned" },
 };
 
 export default async function IncomingPage() {
@@ -52,7 +52,7 @@ export default async function IncomingPage() {
                   {row.entryDescription ? <span className="font-normal text-muted-foreground"> · {row.entryDescription}</span> : null}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={STATUS[row.status].variant}>{STATUS[row.status].label}</Badge>
+                  <StatusPill label={STATUS[row.status].label} />
                 </TableCell>
                 <TableCell className="text-right">
                   {row.postedCents !== null ? (
