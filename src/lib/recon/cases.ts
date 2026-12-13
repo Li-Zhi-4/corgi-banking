@@ -138,8 +138,15 @@ export async function markExplained(deps: CaseDeps, input: { discrepancyId: stri
   });
 }
 
-/** Resolves a case as re-synced. P6 calls it after a re-sync whose recheck comes back matched. */
-export async function resolveResynced(deps: CaseDeps, input: { discrepancyId: string }): Promise<void> {
+/**
+ * Resolves a case as re-synced. P6 calls it after a re-sync whose recheck comes back matched.
+ * `details` (what the re-sync posted and the recheck found) joins the audit row's after-state, so
+ * one Re-sync click writes one `ops.discrepancy.resync` row.
+ */
+export async function resolveResynced(
+  deps: CaseDeps,
+  input: { discrepancyId: string; details?: Record<string, unknown> },
+): Promise<void> {
   assertOps(deps.actor);
   await deps.db.transaction(async (tx) => {
     const before = await lockDiscrepancy(tx, input.discrepancyId);
@@ -151,7 +158,7 @@ export async function resolveResynced(deps: CaseDeps, input: { discrepancyId: st
       targetType: "discrepancy",
       targetId: before.id,
       before: caseSnapshot(before),
-      after: caseSnapshot(after),
+      after: { ...input.details, ...caseSnapshot(after) },
     });
   });
 }

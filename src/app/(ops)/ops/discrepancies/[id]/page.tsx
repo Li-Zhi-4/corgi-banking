@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdjustmentStatusBadge, CaseStatusBadge, ResolutionBadge, TypeBadge, typeLabel } from "@/components/ops/cases/badges";
-import { AssignToSelfButton, MarkExplainedForm, ProposeAdjustmentForm } from "@/components/ops/cases/case-forms";
+import { AssignToSelfButton, MarkExplainedForm, ProposeAdjustmentForm, ResyncButton } from "@/components/ops/cases/case-forms";
 import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
 import { JsonView } from "@/components/ops/json-view";
@@ -164,6 +164,15 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
                 "never seen (no mirror row)"
               )}
             </p>
+            {isOpen && live !== null ? (
+              <div className="grid gap-2 border-t pt-3">
+                <p className="text-xs text-muted-foreground">
+                  Re-sync fetches this object from Increase and posts whatever our ledger is missing, then rechecks it. If it then
+                  matches, the case resolves as re-synced.
+                </p>
+                <ResyncButton discrepancyId={detail.id} />
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -349,14 +358,6 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
 
       {isOpen ? (
         <div className="grid gap-6 lg:grid-cols-2">
-          {/* P6: Re-sync from Increase */}
-          <Card className="border-dashed">
-            <CardHeader>
-              <CardTitle>Re-sync from Increase</CardTitle>
-              <CardDescription>Re-sync arrives in P6.</CardDescription>
-            </CardHeader>
-          </Card>
-
           <Card>
             <CardHeader>
               <CardTitle>Work this case</CardTitle>

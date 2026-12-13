@@ -3,9 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
+import { getIncrease } from "@/lib/increase/client";
 import { parseDollarsToCents } from "@/lib/money";
 import { approveAdjustment, proposeAdjustment, rejectAdjustment } from "@/lib/recon/adjustments";
 import { CaseError, assignToSelf, markExplained } from "@/lib/recon/cases";
+import { resyncDiscrepancy } from "@/lib/recon/resync";
 
 /**
  * Ops actions on discrepancy cases and adjustments. Each is a public POST endpoint, so each checks
@@ -45,6 +47,18 @@ export async function markExplainedAction(_prev: CaseActionState, form: FormData
   return attempt("explain", async () => {
     await markExplained({ db: getDb(), actor: session }, { discrepancyId: field(form, "discrepancyId"), note: field(form, "note") });
     return "Resolved as explained.";
+  });
+}
+
+/**
+ * Re-sync from Increase: converge the case's object from Increase, recheck it, and resolve the case
+ * as re-synced if it now matches. Otherwise the case stays open and the message says why.
+ */
+export async function resyncDiscrepancyAction(_prev: CaseActionState, form: FormData): Promise<CaseActionState> {
+  const session = await requireRole("ops");
+  return attempt("resync", async () => {
+    const result = await resyncDiscrepancy({ db: getDb(), increase: getIncrease(), actor: session }, { discrepancyId: field(form, "discrepancyId") });
+    return result.message;
   });
 }
 

@@ -8,6 +8,7 @@ import {
   markExplainedAction,
   proposeAdjustmentAction,
   rejectAdjustmentAction,
+  resyncDiscrepancyAction,
 } from "@/app/actions/discrepancies";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +45,19 @@ export function AssignToSelfButton({ discrepancyId }: { discrepancyId: string })
       <input type="hidden" name="discrepancyId" value={discrepancyId} />
       <Button type="submit" variant="outline" disabled={pending} className="justify-self-start">
         {pending ? "Assigning…" : "Assign to me"}
+      </Button>
+      <Result state={state} />
+    </form>
+  );
+}
+
+export function ResyncButton({ discrepancyId }: { discrepancyId: string }) {
+  const [state, formAction, pending] = useCaseAction(resyncDiscrepancyAction);
+  return (
+    <form action={formAction} className="grid gap-2">
+      <input type="hidden" name="discrepancyId" value={discrepancyId} />
+      <Button type="submit" disabled={pending} className="justify-self-start">
+        {pending ? "Re-syncing…" : "Re-sync from Increase"}
       </Button>
       <Result state={state} />
     </form>
