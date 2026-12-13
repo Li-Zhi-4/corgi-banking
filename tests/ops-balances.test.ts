@@ -45,7 +45,14 @@ async function runDebrief(e: TestEnv) {
 /** recorded_at is the wall clock, so it's left out of the snapshot; everything else is deterministic. */
 function stable(b: Breakdown) {
   if (b.figure === "pending-incoming") return b;
-  return { ...b, lines: b.lines.map(({ recordedAt: _recordedAt, ...rest }) => rest) };
+  return {
+    ...b,
+    lines: b.lines.map((l) => {
+      const rest: Partial<typeof l> = { ...l };
+      delete rest.recordedAt;
+      return rest;
+    }),
+  };
 }
 
 describe("getBreakdown, owner output unchanged", () => {
