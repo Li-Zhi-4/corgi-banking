@@ -844,7 +844,12 @@ interface StoredEvent {
   rawBody: unknown;
 }
 
-async function requireStoredEvent(deps: SandboxDeps, account: CurrentAccount, eventId: string): Promise<StoredEvent> {
+/**
+ * The stored event, found by its own row. Not through the mirror of its object: an event that
+ * failed the first time it saw an object left no mirror row, and that is the case Retry exists for
+ * (as are events of an archived account). Ingestion itself decides which account the event is for.
+ */
+async function requireStoredEvent(deps: SandboxDeps, eventId: string): Promise<StoredEvent> {
   const [row] = await deps.db
     .select({
       eventId: webhookEvents.increaseEventId,
@@ -854,12 +859,8 @@ async function requireStoredEvent(deps: SandboxDeps, account: CurrentAccount, ev
       rawBody: webhookEvents.rawBody,
     })
     .from(webhookEvents)
-    .innerJoin(
-      externalObjects,
-      and(eq(externalObjects.provider, "increase"), eq(externalObjects.externalId, webhookEvents.associatedObjectId)),
-    )
-    .where(and(eq(webhookEvents.increaseEventId, eventId), eq(externalObjects.businessAccountId, account.id)));
-  if (!row?.associatedObjectId || !row.rawBody) throw new SandboxInputError("Pick a stored event for this account.");
+    .where(eq(webhookEvents.increaseEventId, eventId));
+  if (!row?.associatedObjectId || !row.rawBody) throw new SandboxInputError("Pick a stored event.");
   return { ...row, associatedObjectId: row.associatedObjectId };
 }
 
@@ -898,7 +899,7 @@ async function deliveryDemo(
   const action = mode === "replay" ? "replay_event" : "inject_duplicate";
   return guarded(action, async () => {
     const account = await requireAccount(deps);
-    const stored = await requireStoredEvent(deps, account, input.eventId);
+    const stored = await requireStoredEvent(deps, input.eventId);
     const source = mode === "replay" ? "ops_replay" : "demo_forged";
 
     // Replay: the stored body, same event ID. Forged: a new, clearly labelled event ID pointing at
