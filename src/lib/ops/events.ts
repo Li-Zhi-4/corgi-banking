@@ -300,6 +300,18 @@ async function mirrorRow(exec: Executor, externalId: string): Promise<(MirrorRow
   };
 }
 
+function withoutAccount(row: MirrorRow & { accountName: string | null }): MirrorRow {
+  return {
+    objectType: row.objectType,
+    externalId: row.externalId,
+    status: row.status,
+    amountCents: row.amountCents,
+    heldAmountCents: row.heldAmountCents,
+    lastSyncedAt: row.lastSyncedAt,
+    payload: row.payload,
+  };
+}
+
 /** The money unit an object belongs to, read from the mirrored copy the same way ingestion does. */
 function unitIdOf(mirror: MirrorRow): string | null {
   const payload = mirror.payload as { id?: unknown; source?: unknown } | null;
@@ -335,16 +347,13 @@ export async function getEventDetail(exec: Executor, eventId: string): Promise<E
   if (objectId) {
     const own = await mirrorRow(exec, objectId);
     if (own) {
-      const { accountName, ...row } = own;
-      businessAccountName = accountName;
+      businessAccountName = own.accountName;
+      const row = withoutAccount(own);
       fetched.push(row);
       const unitId = unitIdOf(row);
       if (unitId && unitId !== objectId) {
         const unit = await mirrorRow(exec, unitId);
-        if (unit) {
-          const { accountName: _ignored, ...unitRow } = unit;
-          fetched.push(unitRow);
-        }
+        if (unit) fetched.push(withoutAccount(unit));
       }
     }
   }
@@ -559,6 +568,11 @@ export interface RetryAllResult {
   ok: boolean;
   message: string;
   results: { eventId: string; ok: boolean; status: WebhookEventStatus | null; message: string }[];
+}
+
+export async function countFailedEvents(exec: Executor): Promise<number> {
+  const [r] = await exec.execute<Record<string, unknown>>(sql`select count(*) as n from webhook_events where status = 'failed'`);
+  return toSafeInteger(r?.n ?? 0);
 }
 
 /** The most failed events one click retries, so a page request stays bounded. */

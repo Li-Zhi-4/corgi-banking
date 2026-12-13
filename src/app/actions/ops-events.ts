@@ -57,7 +57,7 @@ export async function retryEventAction(_prev: OpsEventActionState, form: FormDat
   }
 }
 
-export async function retryAllFailedAction(_prev: OpsEventActionState): Promise<OpsEventResult> {
+export async function retryAllFailedAction(): Promise<OpsEventResult> {
   const session = await requireRole("ops");
   try {
     const result = await retryAllFailed(await appSandboxDeps(session));
@@ -68,7 +68,7 @@ export async function retryAllFailedAction(_prev: OpsEventActionState): Promise<
   }
 }
 
-export async function syncEventsAction(_prev: OpsEventActionState): Promise<OpsEventResult> {
+export async function syncEventsAction(): Promise<OpsEventResult> {
   const session = await requireRole("ops");
   try {
     const result = await syncForOps(await appSandboxDeps(session));
