@@ -24,11 +24,11 @@ import type {
  * Each step emits the events the sandbox emitted for it (SPIKE §3), in the same order.
  */
 
-type Json = Record<string, any>;
+export type Json = Record<string, any>;
 
 const FIXTURES_DIR = fileURLToPath(new URL("../../fixtures/increase/", import.meta.url));
 const fixtureCache = new Map<string, unknown>();
-function fixture(name: string, index?: number): Json {
+export function fixture(name: string, index?: number): Json {
   if (!fixtureCache.has(name)) fixtureCache.set(name, JSON.parse(readFileSync(FIXTURES_DIR + name, "utf8")));
   const value = fixtureCache.get(name) as Json | Json[];
   return structuredClone(index === undefined ? (value as Json) : (value as Json[])[index]);
@@ -54,7 +54,8 @@ export interface CallRecord {
 }
 
 export class FakeIncrease implements IncreaseReader {
-  readonly accountId: string;
+  /** The account new objects belong to. The drawer fake moves it when it opens a new account. */
+  accountId: string;
   /** Every event emitted, in order. */
   readonly emitted: FakeEvent[] = [];
   /** Every retrieve, in order. */
@@ -62,7 +63,7 @@ export class FakeIncrease implements IncreaseReader {
   /** Bumped on every state change. */
   version = 0;
 
-  private readonly objects = new Map<string, Json>();
+  protected readonly objects = new Map<string, Json>();
   private readonly staleCopies = new Map<string, Json>();
   private readonly failures = new Map<string, Error>();
   private counter = 0;
@@ -130,6 +131,11 @@ export class FakeIncrease implements IncreaseReader {
     const object = this.objects.get(id);
     if (!object) throw new Error(`No object ${id}`);
     return clone(object);
+  }
+
+  /** Stores an object as the current copy (for shapes the steps below don't build, e.g. a decline). */
+  storeObject(object: Json): void {
+    this.store(object);
   }
 
   /** The next retrieve of `id` returns `copy` instead of the current object (simulates read lag). */
@@ -293,12 +299,12 @@ export class FakeIncrease implements IncreaseReader {
 
   /** A merchant reversal: of `amount`, or of everything still held. Nothing posts. */
   reverse(pendingId: string, amount?: number) {
-    return this.release(pendingId, amount, "reversed_amount");
+    return this.release(pendingId, amount, "card_reversal");
   }
 
   /** The authorization expires: the whole remaining hold is released. Nothing posts. */
   expire(pendingId: string) {
-    return this.release(pendingId, undefined, "reversed_amount");
+    return this.release(pendingId, undefined, "card_authorization_expiration");
   }
 
   /** A merchant refund: a new Transaction on a new card payment, with no link to the original (SPIKE Q3). */
@@ -480,7 +486,11 @@ export class FakeIncrease implements IncreaseReader {
 
   // ---- Internals -----------------------------------------------------------------------------
 
-  private release(pendingId: string, amount: number | undefined, stateField: string) {
+  private release(
+    pendingId: string,
+    amount: number | undefined,
+    element: "card_reversal" | "card_authorization_expiration",
+  ) {
     const at = this.advance();
     const pending = this.mutable(pendingId);
     const remaining = -pending.held_amount;
@@ -496,7 +506,8 @@ export class FakeIncrease implements IncreaseReader {
     }
     this.store(pending);
     const cardPaymentId = pending.source.card_authorization.card_payment_id;
-    this.bumpCardPayment(cardPaymentId, stateField, released);
+    this.bumpCardPayment(cardPaymentId, "reversed_amount", released);
+    this.addCardPaymentElement(cardPaymentId, element, at);
     return {
       events: [
         this.emit("card_payment.updated", "card_payment", cardPaymentId),
@@ -543,7 +554,7 @@ export class FakeIncrease implements IncreaseReader {
     };
   }
 
-  private storeCardPayment(id: string, at: string, state: Json): void {
+  protected storeCardPayment(id: string, at: string, state: Json): void {
     const template = fixture("15-b-card_payment.json");
     this.store({
       ...template,
@@ -564,24 +575,31 @@ export class FakeIncrease implements IncreaseReader {
     });
   }
 
-  private bumpCardPayment(id: string, field: string, amount: number): void {
+  /** Appends an element to a card payment's `elements`, as Increase does (only its category and time). */
+  private addCardPaymentElement(id: string, category: string, at: string): void {
+    const payment = this.mutable(id);
+    payment.elements = [...(payment.elements ?? []), { category, created_at: at, [category]: {} }];
+    this.store(payment);
+  }
+
+  protected bumpCardPayment(id: string, field: string, amount: number): void {
     const payment = this.mutable(id);
     payment.state[field] = (payment.state[field] ?? 0) + amount;
     this.store(payment);
   }
 
-  private mutable(id: string): Json {
+  protected mutable(id: string): Json {
     const object = this.objects.get(id);
     if (!object) throw new Error(`No object ${id}`);
     return clone(object);
   }
 
-  private store(object: Json): void {
+  protected store(object: Json): void {
     this.objects.set(object.id, clone(object));
     this.version += 1;
   }
 
-  private emit(category: string, objectType: string, objectId: string): FakeEvent {
+  protected emit(category: string, objectType: string, objectId: string): FakeEvent {
     const event: FakeEvent = {
       id: this.nextId("sandbox_event"),
       category,
@@ -594,7 +612,7 @@ export class FakeIncrease implements IncreaseReader {
     return clone(event);
   }
 
-  private nextId(prefix: string): string {
+  protected nextId(prefix: string): string {
     this.counter += 1;
     return `${prefix}_fake${String(this.counter).padStart(4, "0")}`;
   }
