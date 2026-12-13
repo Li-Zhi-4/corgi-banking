@@ -73,7 +73,7 @@ Before starting a new build block (PLAN §F), say which block you're starting an
   - In fixtures, mask account numbers to the last 4 digits and strip any tokens.
 - **Dependencies:** add none beyond PLAN §C without saying why first.
 - **When reality contradicts the plan:** if real API behaviour contradicts `docs/PLAN.md`, stop, explain it, and propose a diff. Add a DECISIONS.md entry once I agree.
-- **UI:** keep it plain. Use shadcn defaults, tables and badges, and clear labels for money (ledger, available, holds, pending incoming). No custom design work.
+- **UI:** follow the Corgi design: Corgi's orange accent on a Mercury-style shell (left sidebar that collapses to icons, 64px top bar, a right rail that widens into a 400px sheet that pushes content, dashed section dividers with diamond markers). Reuse the shared pieces in `src/components/owner/` (`Band`, `Sheet`/`SheetSlot`, `StatusPill`, `Timeline`, `FigureCard`) instead of one-off styling. Keep money labels clear (ledger, available, holds, pending incoming).
 - **Sandbox controls:** anything that simulates the outside world lives in the "Sandbox controls" drawer and is labelled as simulated.
 
 ## Commands
