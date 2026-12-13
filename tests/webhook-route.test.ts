@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webhookDeliveries, webhookEvents } from "@/lib/db/schema";
 import { signIncreaseWebhook } from "@/lib/increase/verify";
-import { handleIncreaseWebhook } from "@/lib/increase/webhook-handler";
+import { DELIVERY_SOURCE_HEADER, handleIncreaseWebhook } from "@/lib/increase/webhook-handler";
 import { expectBalances, journalsOf, useTestEnv } from "./helpers/env";
 import type { FakeEvent } from "./helpers/fake-increase";
 
 const secret = "route_test_secret_not_real";
 
-function signedRequest(event: FakeEvent, opts: { body?: string; signWith?: string; timestamp?: number } = {}) {
+function signedRequest(
+  event: FakeEvent,
+  opts: { body?: string; signWith?: string; timestamp?: number; headers?: Record<string, string> } = {},
+) {
   const rawBody = JSON.stringify(event);
   const timestamp = opts.timestamp ?? Math.floor(Date.now() / 1000);
   const signature = signIncreaseWebhook({ id: event.id, timestamp, rawBody, secret: opts.signWith ?? secret });
@@ -18,6 +21,7 @@ function signedRequest(event: FakeEvent, opts: { body?: string; signWith?: strin
       "webhook-id": event.id,
       "webhook-timestamp": String(timestamp),
       "webhook-signature": signature,
+      ...opts.headers,
     },
     body: opts.body ?? rawBody,
   });
@@ -94,6 +98,44 @@ describe("POST /api/webhooks/increase (handler)", () => {
     const res = await handle(signedRequest(event, { timestamp: Math.floor(Date.now() / 1000) - 600 }));
     expect(res.status).toBe(400);
     expect(await e.db.db.select().from(webhookEvents)).toEqual([]);
+  });
+
+  it("labels our own signed replays and forged events with their delivery source", async () => {
+    const e = env();
+    const funded = e.increase.fund(50000);
+    for (const event of funded.events) await handle(signedRequest(event));
+    const settled = funded.events.find((ev) => ev.category === "transaction.created")!;
+
+    const replay = await handle(signedRequest(settled, { headers: { [DELIVERY_SOURCE_HEADER]: "ops_replay" } }));
+    expect(await replay.json()).toEqual({ ok: true, outcome: "duplicate_ignored" });
+    const forged = e.increase.forge(settled);
+    const injected = await handle(signedRequest(forged, { headers: { [DELIVERY_SOURCE_HEADER]: "demo_forged" } }));
+    expect(await injected.json()).toEqual({ ok: true, outcome: "applied" });
+
+    const deliveries = await e.db.db.select().from(webhookDeliveries);
+    expect(deliveries.map((d) => [d.increaseEventId, d.source, d.outcome])).toEqual([
+      ...funded.events.map((ev) => [ev.id, "increase_push", "applied"]),
+      [settled.id, "ops_replay", "duplicate_ignored"],
+      [forged.id, "demo_forged", "applied"],
+    ]);
+    await expectBalances(e, 50000, 50000);
+    expect(await journalsOf(e)).toHaveLength(1);
+  });
+
+  it("ignores an unknown source label, and never reads it from a delivery that fails the signature check", async () => {
+    const e = env();
+    const funded = e.increase.fund(50000);
+    const [first, ...rest] = funded.events;
+    await handle(signedRequest(first, { headers: { [DELIVERY_SOURCE_HEADER]: "poller" } }));
+    const bad = await handle(
+      signedRequest(rest[0], { signWith: "wrong_secret_not_real", headers: { [DELIVERY_SOURCE_HEADER]: "ops_replay" } }),
+    );
+    expect(bad.status).toBe(400);
+    const deliveries = await e.db.db.select().from(webhookDeliveries);
+    expect(deliveries.map((d) => [d.source, d.outcome])).toEqual([
+      ["increase_push", "applied"],
+      ["increase_push", "invalid_signature"],
+    ]);
   });
 
   it("answers 200 even when applying fails, with the failure stored", async () => {

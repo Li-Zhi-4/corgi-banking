@@ -1,7 +1,21 @@
-import { webhookDeliveries } from "@/lib/db/schema";
+import { type DeliverySource, webhookDeliveries } from "@/lib/db/schema";
 import { type IngestDeps, ingestEvent } from "./ingest";
 import { parseIncreaseEventBody } from "./types";
 import { verifyIncreaseWebhook } from "./verify";
+
+/**
+ * Our own deliveries (the Sandbox drawer's Replay and Inject duplicate) say so in this header, so the
+ * delivery log shows `ops_replay` or `demo_forged` rather than `increase_push`. It is read only after
+ * the signature verifies, so only a holder of the webhook secret (Increase or this app) can set it,
+ * and it only labels the delivery: ingestion is the same whatever it says.
+ */
+export const DELIVERY_SOURCE_HEADER = "corgi-delivery-source";
+const SELF_DELIVERY_SOURCES: ReadonlySet<DeliverySource> = new Set(["ops_replay", "demo_forged"]);
+
+function deliverySource(headers: Headers): DeliverySource {
+  const value = headers.get(DELIVERY_SOURCE_HEADER) as DeliverySource | null;
+  return value && SELF_DELIVERY_SOURCES.has(value) ? value : "increase_push";
+}
 
 /**
  * POST /api/webhooks/increase, minus the env lookup (so tests can pass a test DB and a fake client).
@@ -36,17 +50,19 @@ export async function handleIncreaseWebhook(
     return Response.json({ error: "malformed event body" }, { status: 400 });
   }
 
+  const source = deliverySource(req.headers);
   try {
     const result = await ingestEvent(deps, {
       event,
       rawBody: verification.event,
-      source: "increase_push",
+      source,
       signatureValid: true,
       httpStatus: 200,
     });
     const line = {
       msg: "increase_webhook_ingested",
       event_id: event.id,
+      source,
       category: event.category,
       associated_object_id: event.associated_object_id,
       outcome: result.outcome,
