@@ -182,14 +182,16 @@ export async function resolve(
 // ---- Suggested adjustment ------------------------------------------------------------------------
 
 /** Which customer account an adjustment to this object moves: what reconciliation counts as "ours" (CONTRACTS §5). */
-export function adjustmentAccountFor(objectType: string | null): LedgerAccountCode | null {
+export type AdjustableAccount = Extract<LedgerAccountCode, "cust_posted" | "cust_holds">;
+
+export function adjustmentAccountFor(objectType: string | null): AdjustableAccount | null {
   if (objectType === "transaction") return "cust_posted";
   if (objectType === "pending_transaction") return "cust_holds";
   return null;
 }
 
 export interface SuggestedAdjustment {
-  ledgerAccountCode: LedgerAccountCode;
+  ledgerAccountCode: AdjustableAccount;
   /** Signed, customer's point of view: bank − ours. */
   amountCents: number;
 }
