@@ -9,12 +9,16 @@ import { StatusChip } from "./status-chip";
 /** Anchor for a history row, so original and refund rows can link to each other. */
 export const rowAnchor = (key: string) => `row-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
+/** The Amount column shows only money that moved; a hold released with no charge shows a dash. */
 function Amount({ row }: { row: HistoryRow }) {
+  if (row.status === "Incoming" && row.notInLedgerCents !== null) {
+    return <Money cents={row.notInLedgerCents} signed className="text-muted-foreground" />;
+  }
   if (row.notInLedgerCents !== null) {
     return <Money cents={row.notInLedgerCents} signed className="text-muted-foreground line-through decoration-1" />;
   }
   if (row.kind === "card" && row.status === "Hold") return <Money cents={row.heldCents} />;
-  if (row.status === "Released") return <Money cents={row.holdPlacedCents} className="text-muted-foreground line-through decoration-1" />;
+  if (row.status === "Released") return <span className="text-muted-foreground">—</span>;
   return <Money cents={row.postedCents} signed />;
 }
 
@@ -38,7 +42,7 @@ function Detail({ row, href }: { row: HistoryRow; href: (key: string) => string 
     if (row.heldCents < 0) parts.push(<><Money cents={-row.heldCents} /> still held</>);
     else if (row.holdPlacedCents < 0) parts.push(<>hold of <Money cents={-row.holdPlacedCents} /> released</>);
   }
-  if (row.status === "Released") parts.push("Hold released · no charge");
+  if (row.status === "Released") parts.push(<>Hold of <Money cents={-row.holdPlacedCents} /> released · no charge</>);
   if (row.refundOf) {
     parts.push(
       <>
