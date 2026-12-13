@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { simulationIntents } from "@/lib/db/schema";
+import { getBalances } from "@/lib/ledger/balances";
 import { type Breakdown, getBreakdown } from "@/lib/ledger/breakdown";
+import { checkInvariants } from "@/lib/ledger/invariants";
+import { getSystemAccountBalances } from "@/lib/ops/system-balances";
 import { type TestEnv, deliver, useTestEnv } from "./helpers/env";
 
 /**
@@ -182,5 +185,61 @@ describe("getBreakdown, owner output unchanged", () => {
         "totalCents": 50000,
       }
     `);
+  });
+});
+
+describe("ops balances as of a time", () => {
+  const env = useTestEnv();
+
+  it("ends the available breakdown at 420 right after the authorization and at 435 after the final settle", async () => {
+    const e = env();
+    const t = await runDebrief(e);
+
+    const afterAuth = await getBreakdown(e.db.db, e.businessAccountId, "available", { asOf: t.afterAuth });
+    expect(afterAuth.figure === "available" && afterAuth.lines.map((l) => l.kind)).toEqual(["inbound_ach_credit", "hold_placed"]);
+    expect({ total: afterAuth.totalCents, figure: afterAuth.figureCents, matches: afterAuth.matches }).toEqual({
+      total: 42000,
+      figure: 42000,
+      matches: true,
+    });
+
+    const afterSettle = await getBreakdown(e.db.db, e.businessAccountId, "available", { asOf: t.afterSettle });
+    expect({ total: afterSettle.totalCents, figure: afterSettle.figureCents, matches: afterSettle.matches }).toEqual({
+      total: 43500,
+      figure: 43500,
+      matches: true,
+    });
+    const ledger = await getBreakdown(e.db.db, e.businessAccountId, "ledger", { asOf: t.afterSettle });
+    expect(ledger.totalCents).toBe(43500);
+  });
+
+  it("shows where the money went: card_network +6500 after the settlement, 0 after the refund, Σ 0 at every step", async () => {
+    const e = env();
+    const t = await runDebrief(e);
+    const at = async (asOf?: Date) => {
+      const rows = await getSystemAccountBalances(e.db.db, e.businessAccountId, asOf ? { asOf } : undefined);
+      return Object.fromEntries(rows.map((r) => [r.code, r.cents]));
+    };
+
+    const codes = (await getSystemAccountBalances(e.db.db, e.businessAccountId)).map((r) => r.code);
+    expect(codes).toEqual(["cust_posted", "cust_holds", "hold_contra", "card_network", "ach_network", "adjustments", "suspense"]);
+
+    const steps = [new Date("2000-01-01T00:00:00Z"), t.afterFund, t.afterAuth, t.afterSettleOnly, t.afterSettle, t.afterRefund];
+    for (const asOf of steps) {
+      const balances = await at(asOf);
+      expect(Object.values(balances).reduce((a, b) => a + b, 0), `Σ at ${asOf.toISOString()}`).toBe(0);
+      const owner = await getBalances(e.db.db, e.businessAccountId, { asOf });
+      expect(balances.cust_posted).toBe(owner.ledgerCents);
+      expect(balances.cust_holds).toBe(owner.holdsCents);
+    }
+    expect((await at(t.afterSettle)).card_network).toBe(6500);
+    expect((await at(t.afterRefund)).card_network).toBe(0);
+    expect(await at()).toEqual(await at(t.afterRefund));
+  });
+
+  it("checkInvariants is ok after the scenario", async () => {
+    const e = env();
+    await runDebrief(e);
+    expect(await checkInvariants(e.db.db)).toEqual({ totalCents: 0, unbalancedJournalIds: [], positiveHoldAccounts: [], ok: true });
   });
 });
