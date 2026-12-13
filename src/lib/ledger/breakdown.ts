@@ -81,8 +81,18 @@ export function figureCents(figure: Figure, balances: Balances): number {
   }
 }
 
-export async function getBreakdown(exec: Executor, businessAccountId: string, figure: Figure): Promise<Breakdown> {
-  const balances = await getBalances(exec, businessAccountId);
+/**
+ * `asOf` (ops balances) keeps only lines whose journal's `effective_at <= asOf`, so the running total
+ * stops there and ends at `getBalances(…, { asOf })`. Pending incoming ignores it: the mirror has no
+ * history, so it is always "now". Without `options` the result is exactly what the owner page shows.
+ */
+export async function getBreakdown(
+  exec: Executor,
+  businessAccountId: string,
+  figure: Figure,
+  options: { asOf?: Date } = {},
+): Promise<Breakdown> {
+  const balances = await getBalances(exec, businessAccountId, options.asOf ? { asOf: options.asOf } : undefined);
   const expected = figureCents(figure, balances);
 
   if (figure === "pending-incoming") {
@@ -115,6 +125,7 @@ export async function getBreakdown(exec: Executor, businessAccountId: string, fi
   }
 
   const accounts = FIGURE_ACCOUNTS[figure];
+  const asOfFilter = options.asOf ? sql`and j.effective_at <= ${options.asOf.toISOString()}::timestamptz` : sql``;
   // The running total is taken after each event, not after each line (PLAN §A): an event that
   // shrinks a hold and posts its charge together reads $420 → $420, never a step through $485.
   // A journal with no event (an adjustment) is a step of its own. Steps run in time order.
@@ -131,6 +142,7 @@ export async function getBreakdown(exec: Executor, businessAccountId: string, fi
            accounts.map((a) => sql`${a}`),
            sql`, `,
          )})
+         ${asOfFilter}
     ),
     steps as (
       select step_key, min(effective_at) as step_at, min(journal_id) as step_journal

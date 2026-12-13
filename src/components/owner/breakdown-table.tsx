@@ -12,13 +12,20 @@ function Mono({ children }: { children: React.ReactNode }) {
 }
 
 /** Lines one event wrote are one step: no rule between them, and the total shows once, after the step. */
-function LineRow({ line }: { line: BreakdownLine }) {
+function LineRow({ line, journalHref }: { line: BreakdownLine; journalHref?: (journalId: number) => string }) {
   return (
     <TableRow id={`journal-${line.journalId}`} className={cn("target:bg-muted", !line.lastInStep && "border-b-0")}>
       <TableCell>
         <div className="font-medium">{line.description ?? line.kind}</div>
         <div className="text-xs text-muted-foreground">
-          {line.kind.replaceAll("_", " ")} · {ACCOUNT_LABEL[line.account] ?? line.account} line · journal {line.journalId}
+          {line.kind.replaceAll("_", " ")} · {ACCOUNT_LABEL[line.account] ?? line.account} line ·{" "}
+          {journalHref ? (
+            <Link className="underline underline-offset-2" href={journalHref(line.journalId)}>
+              journal {line.journalId}
+            </Link>
+          ) : (
+            <>journal {line.journalId}</>
+          )}
           {line.relatedJournalId ? (
             <>
               {" "}
@@ -92,7 +99,21 @@ function ItemRow({ item }: { item: PendingIncomingItem }) {
   );
 }
 
-export function BreakdownTable({ breakdown, label }: { breakdown: Breakdown; label: string }) {
+/**
+ * `comparedTo` and `journalHref` are for the ops Balances page (optional; the owner page passes neither):
+ * where the figure being matched is shown, and where a journal number links.
+ */
+export function BreakdownTable({
+  breakdown,
+  label,
+  comparedTo = "on the Overview",
+  journalHref,
+}: {
+  breakdown: Breakdown;
+  label: string;
+  comparedTo?: string;
+  journalHref?: (journalId: number) => string;
+}) {
   const total = (
     <TableFooter>
       <TableRow>
@@ -103,10 +124,12 @@ export function BreakdownTable({ breakdown, label }: { breakdown: Breakdown; lab
         </TableCell>
         <TableCell colSpan={breakdown.figure === "pending-incoming" ? 3 : 4} className="text-muted-foreground">
           {breakdown.matches ? (
-            <>= {label} on the Overview ✓</>
+            <>
+              = {label} {comparedTo} ✓
+            </>
           ) : (
             <>
-              ≠ {label} on the Overview (<Money cents={breakdown.figureCents} />)
+              ≠ {label} {comparedTo} (<Money cents={breakdown.figureCents} />)
             </>
           )}
         </TableCell>
@@ -164,7 +187,7 @@ export function BreakdownTable({ breakdown, label }: { breakdown: Breakdown; lab
             </TableCell>
           </TableRow>
         ) : (
-          breakdown.lines.map((line) => <LineRow key={line.lineId} line={line} />)
+          breakdown.lines.map((line) => <LineRow key={line.lineId} line={line} journalHref={journalHref} />)
         )}
       </TableBody>
       {total}
