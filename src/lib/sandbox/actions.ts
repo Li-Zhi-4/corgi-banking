@@ -19,7 +19,7 @@ import { type IngestOutcome } from "@/lib/increase/ingest";
 import { pollEvents } from "@/lib/increase/poller";
 import { signIncreaseWebhook } from "@/lib/increase/verify";
 import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
-import { armDropNextInboundAch, disarmFaults, getFaultState } from "@/lib/faults/state";
+import { armDropNextInboundAch, disarmFaults, getFaultState, hasOutstandingFault } from "@/lib/faults/state";
 import type { InboundACHTransfer } from "@/lib/increase/types";
 import { type Balances, getBalances, getHoldState } from "@/lib/ledger/balances";
 import { formatCents } from "@/lib/money";
@@ -46,6 +46,8 @@ export interface SyncResult {
   bank: { currentCents: number; availableCents: number } | null;
   /** Our ledger and available equal Increase's current and available balances. */
   matchesBank: boolean | null;
+  /** They don't, and a simulated fault on this account explains it (so the sync stopped waiting). */
+  faultExplains?: boolean;
 }
 
 export interface DuplicateOutcome {
@@ -183,10 +185,13 @@ export async function syncFromIncrease(
     const bank = account ? await bankBalance(deps, account.increaseAccountId) : null;
     const matchesBank =
       ours && bank ? ours.ledgerCents === bank.currentCents && ours.availableCents === bank.availableCents : null;
-    result = { polls: attempt, outcomes, ours, bank, matchesBank };
+    // While a simulated fault is outstanding the balances can't match on their own, so once this
+    // action's objects are mirrored there is nothing more to wait for.
+    const faultExplains = matchesBank === false && account ? await hasOutstandingFault(deps.db, account.id) : false;
+    result = { polls: attempt, outcomes, ours, bank, matchesBank, ...(faultExplains ? { faultExplains } : {}) };
 
     const seen = await objectsMirrored(deps.db, options.waitFor ?? []);
-    const done = options.until ? await options.until() : seen && matchesBank !== false;
+    const done = options.until ? await options.until() : seen && (matchesBank !== false || faultExplains);
     if (done) break;
     if (attempt < attempts) await sleepFor(deps)(options.waitMs ?? DEFAULT_SYNC.waitMs);
   }
@@ -844,7 +849,12 @@ interface StoredEvent {
   rawBody: unknown;
 }
 
-async function requireStoredEvent(deps: SandboxDeps, account: CurrentAccount, eventId: string): Promise<StoredEvent> {
+/**
+ * The stored event, found by its own row. Not through the mirror of its object: an event that
+ * failed the first time it saw an object left no mirror row, and that is the case Retry exists for
+ * (as are events of an archived account). Ingestion itself decides which account the event is for.
+ */
+async function requireStoredEvent(deps: SandboxDeps, eventId: string): Promise<StoredEvent> {
   const [row] = await deps.db
     .select({
       eventId: webhookEvents.increaseEventId,
@@ -854,12 +864,8 @@ async function requireStoredEvent(deps: SandboxDeps, account: CurrentAccount, ev
       rawBody: webhookEvents.rawBody,
     })
     .from(webhookEvents)
-    .innerJoin(
-      externalObjects,
-      and(eq(externalObjects.provider, "increase"), eq(externalObjects.externalId, webhookEvents.associatedObjectId)),
-    )
-    .where(and(eq(webhookEvents.increaseEventId, eventId), eq(externalObjects.businessAccountId, account.id)));
-  if (!row?.associatedObjectId || !row.rawBody) throw new SandboxInputError("Pick a stored event for this account.");
+    .where(eq(webhookEvents.increaseEventId, eventId));
+  if (!row?.associatedObjectId || !row.rawBody) throw new SandboxInputError("Pick a stored event.");
   return { ...row, associatedObjectId: row.associatedObjectId };
 }
 
@@ -898,7 +904,7 @@ async function deliveryDemo(
   const action = mode === "replay" ? "replay_event" : "inject_duplicate";
   return guarded(action, async () => {
     const account = await requireAccount(deps);
-    const stored = await requireStoredEvent(deps, account, input.eventId);
+    const stored = await requireStoredEvent(deps, input.eventId);
     const source = mode === "replay" ? "ops_replay" : "demo_forged";
 
     // Replay: the stored body, same event ID. Forged: a new, clearly labelled event ID pointing at

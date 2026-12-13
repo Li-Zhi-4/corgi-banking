@@ -15,7 +15,8 @@
     "db:migrate:test": "MIGRATE_TARGET=test drizzle-kit migrate",
     "spike": "tsx scripts/spike.ts",
     "seed": "tsx scripts/seed.ts",
-    "sandbox:run": "tsx scripts/sandbox-run.ts"
+    "sandbox:run": "tsx scripts/sandbox-run.ts",
+    "ops:run": "tsx scripts/ops-run.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

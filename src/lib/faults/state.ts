@@ -135,6 +135,27 @@ export async function disarmFaults(exec: Executor, actor: Session): Promise<void
   });
 }
 
+/**
+ * Whether a simulated fault still leaves this account's ledger different from Increase: a dropped
+ * unit of this account not yet re-synced, or a fault-injected journal no adjustment has corrected.
+ * The drawer's sync uses it to stop waiting for balances that can't match on their own.
+ */
+export async function hasOutstandingFault(exec: Executor, businessAccountId: string): Promise<boolean> {
+  const rows = await exec.execute(sql`
+    select 1
+     where exists (
+             select 1 from app_state s
+               join external_objects o
+                 on o.provider = 'increase'
+                and s.value -> 'ids' @> jsonb_build_array(o.external_id)
+              where s.key = ${FAULT_KEYS.droppedUnits} and o.business_account_id = ${businessAccountId})
+        or exists (
+             select 1 from journal_entries j
+              where j.business_account_id = ${businessAccountId} and j.fault_injected
+                and not exists (select 1 from journal_entries a where a.kind = 'adjustment' and a.corrects_journal_id = j.id))`);
+  return rows.length > 0;
+}
+
 // ---- Used by ingestion, inside the event's DB transaction, after the unit's mirror row is locked ----
 
 /** Whether this unit's events are being dropped. */

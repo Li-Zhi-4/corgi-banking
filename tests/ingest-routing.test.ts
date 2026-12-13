@@ -68,7 +68,7 @@ describe("ingestion routing and failures", () => {
     expect(Number(suspense)).toBe(-123);
     const cases = await e.db.db.select().from(discrepancies);
     expect(cases).toHaveLength(1);
-    expect(cases[0]).toMatchObject({ type: "unmapped_category", externalId: transactionId, status: "open" });
+    expect(cases[0]).toMatchObject({ type: "unmapped", externalId: transactionId, status: "open" });
 
     // Redelivery under a new ID neither posts again nor opens a second case.
     await deliver(e, e.increase.forge(events[0]));

@@ -1,0 +1,767 @@
+{
+  "startedAt": "2026-12-13T18:53:32.708Z",
+  "finishedAt": "2026-12-13T18:54:16.928Z",
+  "db": "local (corgi_test)",
+  "webhookUrl": "http://localhost:3106/api/webhooks/increase",
+  "ids": {
+    "businessAccount": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+    "increaseAccount": "sandbox_account_5ha54x7zzwsgpn0qy5ga",
+    "authPending": "sandbox_pending_transaction_4u5m3senaz7av2v3wkxd",
+    "settlement": "sandbox_transaction_6ryb03pcz5fvqdqa95nh",
+    "refund": "sandbox_transaction_7u20epitnnjc7tosgll6",
+    "settlementEvent": "sandbox_event_001m9rc1wnt1m28epqezf4ymhk0",
+    "forgedEvent": "demo_forged_event_f945a2c4695446afbeca",
+    "lostTransfer": "sandbox_inbound_ach_transfer_ltkpgpxprtnse1vso1ks",
+    "lostTransaction": "sandbox_transaction_sirh1pftkzt2ie38jxt1",
+    "faultedPending": "sandbox_pending_transaction_u8ykuculybxoy40lpcq0",
+    "faultedSettlement": "sandbox_transaction_u2mpxex22kytm6416iq7",
+    "faultedJournal": 44,
+    "run1": 2,
+    "missingCase": "a5aa47c7-1f22-4156-b447-585e15f4e475",
+    "mismatchCase": "5ef03e97-20be-43a7-bfbb-25c9b71113e0",
+    "resyncJournal": 46,
+    "adjustment": "ef8d2b7e-ea83-4420-a755-9e13f2973762",
+    "adjustmentJournal": 47,
+    "run2": 3
+  },
+  "steps": [
+    {
+      "step": "1. reset demo + debrief steps 1–3",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 50000,
+          "available": 50000,
+          "holds": 0
+        },
+        "bank": {
+          "current": 50000,
+          "available": 50000
+        }
+      }
+    },
+    {
+      "step": "2. replay + forged duplicate post 0 journals",
+      "ok": true,
+      "detail": {
+        "replay": {
+          "httpStatus": 200,
+          "outcome": "duplicate_ignored",
+          "deliveryId": 94
+        },
+        "forged": {
+          "eventId": "demo_forged_event_f945a2c4695446afbeca",
+          "httpStatus": 200,
+          "outcome": "applied",
+          "deliveryId": 95
+        },
+        "journals": 6
+      }
+    },
+    {
+      "step": "3. both faults injected",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 44400,
+          "available": 44400,
+          "holds": 0
+        },
+        "bank": {
+          "current": 63500,
+          "available": 63500
+        },
+        "faultState": {
+          "dropNext": null,
+          "droppedUnits": [
+            "sandbox_inbound_ach_transfer_plc3fvj89pbdca8m8v47",
+            "sandbox_inbound_ach_transfer_ltkpgpxprtnse1vso1ks"
+          ],
+          "settlementOffsetCents": null
+        }
+      }
+    },
+    {
+      "step": "4. run 1: missing 1, mismatched 1, timing 0",
+      "ok": true,
+      "detail": {
+        "runId": 2,
+        "summary": {
+          "matched": 5,
+          "missing_in_ledger": 1,
+          "missing_at_bank": 0,
+          "amount_mismatch": 1,
+          "status_mismatch": 0,
+          "timing": 0,
+          "unmapped": 0,
+          "balance": {
+            "ledgerOk": false,
+            "availableOk": false
+          }
+        },
+        "balanceCheck": {
+          "cutoff": "2026-12-13T18:54:13.963Z",
+          "oursLedgerAsOfCutoff": 44400,
+          "bankCurrentAtCutoff": 63500,
+          "oursAvailableNow": 44400,
+          "bankAvailableNow": 63500
+        }
+      }
+    },
+    {
+      "step": "5. re-sync the missing item: resolved resynced",
+      "ok": true,
+      "detail": {
+        "status": "resolved",
+        "journalIds": [
+          46
+        ],
+        "result": "matched",
+        "oursCents": 20000,
+        "bankCents": 20000,
+        "message": "Re-synced from Increase: posted journal #46. The recheck matches, so the case is resolved as re-synced."
+      }
+    },
+    {
+      "step": "6. mismatch: re-sync no-op, A proposes, A refused, B approves",
+      "ok": true,
+      "detail": {
+        "resync": {
+          "status": "open",
+          "journalIds": [],
+          "result": "amount_mismatch",
+          "oursCents": -5600,
+          "bankCents": -6500,
+          "message": "Re-sync found nothing to change: Increase's object is already posted under its key, so the difference is ours. Propose an adjustment."
+        },
+        "adjustmentId": "ef8d2b7e-ea83-4420-a755-9e13f2973762",
+        "refusal": "You proposed this adjustment, so a different ops user must approve it.",
+        "adjustmentJournalId": 47,
+        "correctsJournalId": 44
+      }
+    },
+    {
+      "step": "7. run 2: all matched, balances equal Increase's",
+      "ok": true,
+      "detail": {
+        "runId": 3,
+        "summary": {
+          "matched": 7,
+          "missing_in_ledger": 0,
+          "missing_at_bank": 0,
+          "amount_mismatch": 0,
+          "status_mismatch": 0,
+          "timing": 0,
+          "unmapped": 0,
+          "balance": {
+            "ledgerOk": true,
+            "availableOk": true
+          }
+        },
+        "balanceCheck": {
+          "cutoff": "2026-12-13T18:54:15.667Z",
+          "oursLedgerAsOfCutoff": 63500,
+          "bankCurrentAtCutoff": 63500,
+          "oursAvailableNow": 63500,
+          "bankAvailableNow": 63500
+        },
+        "final": {
+          "ours": {
+            "ledger": 63500,
+            "available": 63500,
+            "holds": 0
+          },
+          "bank": {
+            "current": 63500,
+            "available": 63500
+          }
+        }
+      }
+    },
+    {
+      "step": "8. audit rows in order",
+      "ok": true,
+      "detail": {
+        "opsActions": [
+          "ops.fault.arm_drop",
+          "ops.fault.arm_offset",
+          "ops.recon.run",
+          "ops.discrepancy.resync",
+          "ops.discrepancy.resync",
+          "ops.adjustment.propose",
+          "ops.adjustment.approve",
+          "ops.recon.run"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "dev server answers on port 3106",
+      "ok": true
+    },
+    {
+      "name": "after reset: ours = expected $500.00 / $500.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 50000,
+          "available": 50000
+        }
+      }
+    },
+    {
+      "name": "after authorize: ours = expected $500.00 / $420.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 50000,
+          "available": 42000
+        }
+      }
+    },
+    {
+      "name": "after settle: ours = expected $435.00 / $435.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 43500,
+          "available": 43500
+        }
+      }
+    },
+    {
+      "name": "after refund: ours = expected $500.00 / $500.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 50000,
+          "available": 50000
+        }
+      }
+    },
+    {
+      "name": "ours equals Increase's ($500 / $500)",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 50000,
+          "available": 50000,
+          "holds": 0
+        },
+        "bank": {
+          "current": 50000,
+          "available": 50000
+        }
+      }
+    },
+    {
+      "name": "the settlement's transaction.created is stored",
+      "ok": true
+    },
+    {
+      "name": "replay posts 0 journals",
+      "ok": true,
+      "detail": "Replayed transaction.created: duplicate_ignored. No new journals, balances unchanged."
+    },
+    {
+      "name": "forged duplicate posts 0 journals",
+      "ok": true,
+      "detail": "Injected a forged duplicate of transaction.created: applied. No new journals, balances unchanged."
+    },
+    {
+      "name": "replay is duplicate_ignored (same event ID)",
+      "ok": true,
+      "detail": {
+        "mode": "replay",
+        "eventId": "sandbox_event_001m9rc1wnt1m28epqezf4ymhk0",
+        "originalEventId": "sandbox_event_001m9rc1wnt1m28epqezf4ymhk0",
+        "category": "transaction.created",
+        "associatedObjectId": "sandbox_transaction_6ryb03pcz5fvqdqa95nh",
+        "httpStatus": 200,
+        "outcome": "duplicate_ignored",
+        "deliveryId": 94,
+        "deliverySource": "ops_replay",
+        "deliveryOutcome": "duplicate_ignored",
+        "journalsBefore": 6,
+        "journalsAfter": 6,
+        "balancesBefore": {
+          "ledgerCents": 50000,
+          "holdsCents": 0,
+          "availableCents": 50000,
+          "pendingIncomingCents": 0
+        },
+        "balancesAfter": {
+          "ledgerCents": 50000,
+          "holdsCents": 0,
+          "availableCents": 50000,
+          "pendingIncomingCents": 0
+        }
+      }
+    },
+    {
+      "name": "after both faults: ours = expected $444.00 / $444.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 44400,
+          "available": 44400
+        }
+      }
+    },
+    {
+      "name": "Increase has $635 / $635 (the $200 credit, −$65)",
+      "ok": true,
+      "detail": {
+        "current": 63500,
+        "available": 63500
+      }
+    },
+    {
+      "name": "the faulted settlement's journal is flagged fault_injected",
+      "ok": true
+    },
+    {
+      "name": "a simulated fault is outstanding on the account",
+      "ok": true
+    },
+    {
+      "name": "missing 1, mismatched 1, timing 0",
+      "ok": true,
+      "detail": {
+        "matched": 5,
+        "missing_in_ledger": 1,
+        "missing_at_bank": 0,
+        "amount_mismatch": 1,
+        "status_mismatch": 0,
+        "timing": 0,
+        "unmapped": 0,
+        "balance": {
+          "ledgerOk": false,
+          "availableOk": false
+        }
+      }
+    },
+    {
+      "name": "no phantom, status or unmapped items",
+      "ok": true,
+      "detail": {
+        "matched": 5,
+        "missing_in_ledger": 1,
+        "missing_at_bank": 0,
+        "amount_mismatch": 1,
+        "status_mismatch": 0,
+        "timing": 0,
+        "unmapped": 0,
+        "balance": {
+          "ledgerOk": false,
+          "availableOk": false
+        }
+      }
+    },
+    {
+      "name": "the run's Increase available equals Increase now",
+      "ok": true,
+      "detail": {
+        "run": {
+          "cutoff": "2026-12-13T18:54:13.963Z",
+          "oursLedgerAsOfCutoff": 44400,
+          "bankCurrentAtCutoff": 63500,
+          "oursAvailableNow": 44400,
+          "bankAvailableNow": 63500
+        },
+        "now": {
+          "current": 63500,
+          "available": 63500
+        }
+      }
+    },
+    {
+      "name": "the run's Increase current at the cutoff equals Increase now (nothing after the cutoff)",
+      "ok": true,
+      "detail": {
+        "cutoff": "2026-12-13T18:54:13.963Z",
+        "oursLedgerAsOfCutoff": 44400,
+        "bankCurrentAtCutoff": 63500,
+        "oursAvailableNow": 44400,
+        "bankAvailableNow": 63500
+      }
+    },
+    {
+      "name": "ours as of the cutoff: $444 against Increase's $635",
+      "ok": true,
+      "detail": {
+        "cutoff": "2026-12-13T18:54:13.963Z",
+        "oursLedgerAsOfCutoff": 44400,
+        "bankCurrentAtCutoff": 63500,
+        "oursAvailableNow": 44400,
+        "bankAvailableNow": 63500
+      }
+    },
+    {
+      "name": "exactly one open missing_in_ledger case",
+      "ok": true,
+      "detail": [
+        "a5aa47c7-1f22-4156-b447-585e15f4e475"
+      ]
+    },
+    {
+      "name": "exactly one open amount_mismatch case",
+      "ok": true,
+      "detail": [
+        "5ef03e97-20be-43a7-bfbb-25c9b71113e0"
+      ]
+    },
+    {
+      "name": "the missing case is the lost $200 credit",
+      "ok": true,
+      "detail": "sandbox_transaction_sirh1pftkzt2ie38jxt1"
+    },
+    {
+      "name": "the mismatch case is the faulted settlement",
+      "ok": true,
+      "detail": "sandbox_transaction_u2mpxex22kytm6416iq7"
+    },
+    {
+      "name": "resolved as resynced",
+      "ok": true,
+      "detail": {
+        "status": "resolved",
+        "journalIds": [
+          46
+        ],
+        "result": "matched",
+        "oursCents": 20000,
+        "bankCents": 20000,
+        "message": "Re-synced from Increase: posted journal #46. The recheck matches, so the case is resolved as re-synced."
+      }
+    },
+    {
+      "name": "one journal posted with source resync",
+      "ok": true,
+      "detail": [
+        46
+      ]
+    },
+    {
+      "name": "re-sync changes nothing and the case stays open",
+      "ok": true,
+      "detail": {
+        "status": "open",
+        "journalIds": [],
+        "result": "amount_mismatch",
+        "oursCents": -5600,
+        "bankCents": -6500,
+        "message": "Re-sync found nothing to change: Increase's object is already posted under its key, so the difference is ours. Propose an adjustment."
+      }
+    },
+    {
+      "name": "ours −$56.00 against Increase's −$65.00",
+      "ok": true,
+      "detail": {
+        "status": "open",
+        "journalIds": [],
+        "result": "amount_mismatch",
+        "oursCents": -5600,
+        "bankCents": -6500,
+        "message": "Re-sync found nothing to change: Increase's object is already posted under its key, so the difference is ours. Propose an adjustment."
+      }
+    },
+    {
+      "name": "ops A's approval is refused (maker-checker)",
+      "ok": true,
+      "detail": "You proposed this adjustment, so a different ops user must approve it."
+    },
+    {
+      "name": "the adjustment corrects the faulted journal",
+      "ok": true,
+      "detail": 44
+    },
+    {
+      "name": "the mismatch is resolved adjusted by ops B",
+      "ok": true,
+      "detail": "adjusted"
+    },
+    {
+      "name": "all matched",
+      "ok": true,
+      "detail": {
+        "matched": 7,
+        "missing_in_ledger": 0,
+        "missing_at_bank": 0,
+        "amount_mismatch": 0,
+        "status_mismatch": 0,
+        "timing": 0,
+        "unmapped": 0,
+        "balance": {
+          "ledgerOk": true,
+          "availableOk": true
+        }
+      }
+    },
+    {
+      "name": "both balance checks ✓",
+      "ok": true,
+      "detail": {
+        "ledgerOk": true,
+        "availableOk": true
+      }
+    },
+    {
+      "name": "final: ours = expected $635.00 / $635.00",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 63500,
+          "available": 63500
+        }
+      }
+    },
+    {
+      "name": "ours equals Increase's",
+      "ok": true,
+      "detail": {
+        "ours": {
+          "ledger": 63500,
+          "available": 63500,
+          "holds": 0
+        },
+        "bank": {
+          "current": 63500,
+          "available": 63500
+        }
+      }
+    },
+    {
+      "name": "no simulated fault outstanding",
+      "ok": true
+    },
+    {
+      "name": "ops audit rows in order",
+      "ok": true,
+      "detail": [
+        "ops.fault.arm_drop",
+        "ops.fault.arm_offset",
+        "ops.recon.run",
+        "ops.discrepancy.resync",
+        "ops.discrepancy.resync",
+        "ops.adjustment.propose",
+        "ops.adjustment.approve",
+        "ops.recon.run"
+      ]
+    }
+  ],
+  "recon": {
+    "run1": {
+      "runId": 2,
+      "summary": {
+        "matched": 5,
+        "missing_in_ledger": 1,
+        "missing_at_bank": 0,
+        "amount_mismatch": 1,
+        "status_mismatch": 0,
+        "timing": 0,
+        "unmapped": 0,
+        "balance": {
+          "ledgerOk": false,
+          "availableOk": false
+        }
+      },
+      "balanceCheck": {
+        "cutoff": "2026-12-13T18:54:13.963Z",
+        "oursLedgerAsOfCutoff": 44400,
+        "bankCurrentAtCutoff": 63500,
+        "oursAvailableNow": 44400,
+        "bankAvailableNow": 63500
+      }
+    },
+    "run2": {
+      "runId": 3,
+      "summary": {
+        "matched": 7,
+        "missing_in_ledger": 0,
+        "missing_at_bank": 0,
+        "amount_mismatch": 0,
+        "status_mismatch": 0,
+        "timing": 0,
+        "unmapped": 0,
+        "balance": {
+          "ledgerOk": true,
+          "availableOk": true
+        }
+      },
+      "balanceCheck": {
+        "cutoff": "2026-12-13T18:54:15.667Z",
+        "oursLedgerAsOfCutoff": 63500,
+        "bankCurrentAtCutoff": 63500,
+        "oursAvailableNow": 63500,
+        "bankAvailableNow": 63500
+      }
+    }
+  },
+  "audit": [
+    {
+      "id": 38,
+      "at": "2026-12-13T18:53:34.219Z",
+      "action": "sandbox.reset_demo",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 39,
+      "at": "2026-12-13T18:53:36.869Z",
+      "action": "sandbox.inbound_ach_transfer",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 40,
+      "at": "2026-12-13T18:53:42.454Z",
+      "action": "sandbox.card_authorization",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 41,
+      "at": "2026-12-13T18:53:49.467Z",
+      "action": "sandbox.card_settlement",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 42,
+      "at": "2026-12-13T18:53:54.246Z",
+      "action": "sandbox.card_refund",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 43,
+      "at": "2026-12-13T18:53:54.724Z",
+      "action": "sandbox.replay_event",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 44,
+      "at": "2026-12-13T18:53:55.449Z",
+      "action": "sandbox.inject_duplicate",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 45,
+      "at": "2026-12-13T18:53:55.458Z",
+      "action": "ops.fault.arm_drop",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "fault",
+      "targetId": "fault_drop_next_unit",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 46,
+      "at": "2026-12-13T18:53:59.593Z",
+      "action": "sandbox.inbound_ach_transfer",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 47,
+      "at": "2026-12-13T18:53:59.599Z",
+      "action": "ops.fault.arm_offset",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "fault",
+      "targetId": "fault_settlement_offset_cents",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 48,
+      "at": "2026-12-13T18:54:04.074Z",
+      "action": "sandbox.card_authorization",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 49,
+      "at": "2026-12-13T18:54:13.517Z",
+      "action": "sandbox.card_settlement",
+      "actorId": "95c76ba9-3809-43e9-af80-354419c6165c",
+      "targetType": "business_account",
+      "targetId": "3a3cfd3a-e9f9-41a1-b95b-ada37fdb9364",
+      "actor": "owner@example.com"
+    },
+    {
+      "id": 50,
+      "at": "2026-12-13T18:54:14.676Z",
+      "action": "ops.recon.run",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "reconciliation_run",
+      "targetId": "2",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 51,
+      "at": "2026-12-13T18:54:15.125Z",
+      "action": "ops.discrepancy.resync",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "discrepancy",
+      "targetId": "a5aa47c7-1f22-4156-b447-585e15f4e475",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 52,
+      "at": "2026-12-13T18:54:15.610Z",
+      "action": "ops.discrepancy.resync",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "discrepancy",
+      "targetId": "5ef03e97-20be-43a7-bfbb-25c9b71113e0",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 53,
+      "at": "2026-12-13T18:54:15.620Z",
+      "action": "ops.adjustment.propose",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "adjustment",
+      "targetId": "ef8d2b7e-ea83-4420-a755-9e13f2973762",
+      "actor": "ops@example.com"
+    },
+    {
+      "id": 54,
+      "at": "2026-12-13T18:54:15.640Z",
+      "action": "ops.adjustment.approve",
+      "actorId": "6280da69-af0c-4179-b70d-ef5b8231c1fa",
+      "targetType": "adjustment",
+      "targetId": "ef8d2b7e-ea83-4420-a755-9e13f2973762",
+      "actor": "ops2@example.com"
+    },
+    {
+      "id": 55,
+      "at": "2026-12-13T18:54:16.497Z",
+      "action": "ops.recon.run",
+      "actorId": "4b120979-ab4f-46ee-93c4-5f33f360dd98",
+      "targetType": "reconciliation_run",
+      "targetId": "3",
+      "actor": "ops@example.com"
+    }
+  ],
+  "error": null
+}
