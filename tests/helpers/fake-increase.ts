@@ -299,7 +299,11 @@ export class FakeIncrease implements IncreaseReader {
 
   /** A merchant reversal: of `amount`, or of everything still held. Nothing posts. */
   reverse(pendingId: string, amount?: number) {
-    return this.release(pendingId, amount, "card_reversal");
+    // As in the sandbox (B3 walkthrough): with no amount, a reversal releases at most the original
+    // authorization amount, so an increment stays held.
+    const pending = this.get(pendingId);
+    const original = pending.source.card_authorization.amount as number;
+    return this.release(pendingId, amount ?? Math.min(-pending.held_amount, original), "card_reversal");
   }
 
   /** The authorization expires: the whole remaining hold is released. Nothing posts. */

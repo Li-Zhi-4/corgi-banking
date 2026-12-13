@@ -253,8 +253,11 @@ describe("Sandbox drawer: merchant", () => {
     let hold = await openHold(e);
     await incrementAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 2000 });
     expect(await balances(e)).toMatchObject({ ledger: 50000, available: 40000, holds: -10000 });
-    await reverseAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 3000 });
+    const reversed = await reverseAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 3000 });
+    expect(reversed.message).toBe("HOTEL reversed $30.00 of the authorization. $70.00 is still held.");
     expect(await balances(e)).toMatchObject({ ledger: 50000, available: 43000, holds: -7000 });
+    const tooMuch = await reverseAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 7001 });
+    expect(tooMuch).toMatchObject({ ok: false, message: expect.stringMatching(/Only \$70\.00 is still held/) });
     hold = await openHold(e);
     expect(hold.heldCents).toBe(-7000);
     const expired = await expireAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId });
@@ -271,6 +274,49 @@ describe("Sandbox drawer: merchant", () => {
     ]);
     // A hold that's no longer open can't be acted on again.
     expect(await reverseAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: null })).toMatchObject({ ok: false });
+  });
+
+  it("the fake, like the sandbox, leaves an increment held when a reversal has no amount", async () => {
+    const e = env();
+    await openAndFund(e);
+    await authorize(e.deps, { amountCents: 4000, merchant: "Reverse Test" });
+    const hold = await openHold(e);
+    await incrementAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 1000 });
+    await e.increase.simulations.cardReversals.create({ card_payment_id: hold.cardPaymentId });
+    expect(e.increase.get(hold.pendingTransactionId)).toMatchObject({ status: "pending", held_amount: -1000 });
+    await syncNow(e.deps);
+  });
+
+  it("Reverse with a blank amount releases an incremented hold in full", async () => {
+    const e = env();
+    await openAndFund(e);
+    await authorize(e.deps, { amountCents: 4000, merchant: "Reverse Test" });
+    const hold = await openHold(e);
+    await incrementAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 1000 });
+    expect(await balances(e)).toMatchObject({ ledger: 50000, available: 45000, holds: -5000 });
+
+    const reversal = vi.spyOn(e.increase.simulations.cardReversals, "create");
+    const result = await reverseAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: null });
+    expect(reversal).toHaveBeenCalledWith({ card_payment_id: hold.cardPaymentId, amount: 5000 });
+    expect(result).toMatchObject({ ok: true, sync: { matchesBank: true } });
+    expect(result.message).toBe("REVERSE TEST reversed $50.00 of the authorization. The hold is released.");
+    expect(await balances(e)).toMatchObject({ ledger: 50000, available: 50000, holds: 0 });
+    expect(await openHold(e)).toBeUndefined();
+    const [intent] = (await intents(e)).filter((i) => i.action === "card_reversal");
+    expect(intent.params).toMatchObject({ amount: 5000, reverse_all: true });
+  });
+
+  it("final settle after an increment releases the whole remainder", async () => {
+    const e = env();
+    await openAndFund(e);
+    await authorize(e.deps, { amountCents: 4000, merchant: "Hotel" });
+    const hold = await openHold(e);
+    await incrementAuthorization(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 2000 });
+    const reversal = vi.spyOn(e.increase.simulations.cardReversals, "create");
+    const result = await settleFinal(e.deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 1500 });
+    expect(reversal).toHaveBeenCalledWith({ card_payment_id: hold.cardPaymentId, amount: 4500 });
+    expect(result.message).toBe("HOTEL settled $15.00. The unsettled $45.00 hold was released.");
+    expect(await balances(e)).toMatchObject({ ledger: 48500, available: 48500, holds: 0 });
   });
 
   it("an authorization Increase declines changes nothing", async () => {

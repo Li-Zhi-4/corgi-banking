@@ -19,7 +19,7 @@ import { type IngestOutcome } from "@/lib/increase/ingest";
 import { pollEvents } from "@/lib/increase/poller";
 import { signIncreaseWebhook } from "@/lib/increase/verify";
 import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
-import { type Balances, getBalances } from "@/lib/ledger/balances";
+import { type Balances, getBalances, getHoldState } from "@/lib/ledger/balances";
 import { formatCents } from "@/lib/money";
 import type { SandboxDeps } from "./types";
 
@@ -199,7 +199,8 @@ interface SimulationSpec<T> {
   responseIds: (response: T) => Record<string, unknown>;
   /** Increase objects the sync should wait to see. */
   waitFor: (response: T) => string[];
-  message: (response: T) => string;
+  /** Worded after the sync, so it can describe the state the action left. */
+  message: (response: T) => string | Promise<string>;
 }
 
 /** Intent row → Increase call → response IDs → sync → audit. Failures are stored on the intent. */
@@ -223,7 +224,7 @@ async function simulate<T>(deps: SandboxDeps, spec: SimulationSpec<T>): Promise<
     increase_response_ids: responseIds,
     balances: sync.ours,
   });
-  return { ok: true, action: spec.action, message: spec.message(response), intentId, responseIds, sync };
+  return { ok: true, action: spec.action, message: await spec.message(response), intentId, responseIds, sync };
 }
 
 /** Runs an action, turning input problems into a failed result rather than an exception. */
@@ -459,6 +460,12 @@ async function requireOpenHold(deps: SandboxDeps, account: CurrentAccount, pendi
   return { pendingTransactionId, cardPaymentId, merchant: payload?.description ?? null };
 }
 
+/** What Increase still holds on a Pending Transaction right now, in positive cents (0 once it's complete). */
+async function bankHoldCents(deps: SandboxDeps, pendingTransactionId: string): Promise<number> {
+  const pending = await deps.increase.pendingTransactions.retrieve(pendingTransactionId);
+  return pending.status === "pending" && pending.held_amount < 0 ? -pending.held_amount : 0;
+}
+
 /**
  * The drawer's Settle is a final settlement (DECISIONS 14:04): settle the amount, then reverse
  * whatever the merchant didn't settle, as two real sandbox calls recorded on one intent row. The
@@ -509,21 +516,31 @@ export async function settleFinal(
     // Then release whatever is still held, if anything: Increase's own state decides.
     let message = `${hold.merchant ?? "The merchant"} settled ${formatCents(input.amountCents)}.`;
     let ok = true;
-    const pending = await deps.increase.pendingTransactions.retrieve(hold.pendingTransactionId);
-    if (pending.status === "pending" && pending.held_amount < 0) {
+    const remainderCents = await bankHoldCents(deps, hold.pendingTransactionId);
+    let reversedCents = 0;
+    if (remainderCents > 0) {
       try {
-        const reversal = await deps.increase.simulations.cardReversals.create({ card_payment_id: hold.cardPaymentId });
+        // Always an explicit amount: with none, the sandbox releases only up to the original
+        // authorization, so after an increment part of the hold would stay.
+        const reversal = await deps.increase.simulations.cardReversals.create({ card_payment_id: hold.cardPaymentId, amount: remainderCents });
         responseIds.reversal_card_payment_id = reversal.id;
-        message += ` The unsettled ${formatCents(-pending.held_amount)} hold was released.`;
+        reversedCents = remainderCents;
       } catch (error) {
         ok = false;
         responseIds.reversal_error = describeError(error);
-        message += ` Releasing the remaining ${formatCents(-pending.held_amount)} failed (${responseIds.reversal_error}); use Reverse to release it.`;
+        message += ` Releasing the remaining ${formatCents(remainderCents)} failed (${responseIds.reversal_error}); use Reverse to release it.`;
       }
       await recordResponse(deps, intentId, responseIds);
     }
 
     const sync = await syncFromIncrease(deps, account, { waitFor: [settlement.id] });
+    if (reversedCents > 0) {
+      const { holdCents } = await getHoldState(deps.db, hold.pendingTransactionId);
+      message +=
+        holdCents < 0
+          ? ` Released ${formatCents(reversedCents)} of the unsettled hold; ${formatCents(-holdCents)} is still held.`
+          : ` The unsettled ${formatCents(reversedCents)} hold was released.`;
+    }
     await audit(deps, "card_settlement", account.id, { balances: before }, {
       intent_id: intentId,
       increase_response_ids: responseIds,
@@ -540,18 +557,29 @@ export async function reverseAuthorization(
   return guarded("card_reversal", async () => {
     const account = await requireAccount(deps);
     const hold = await requireOpenHold(deps, account, input.pendingTransactionId);
-    const params = { card_payment_id: hold.cardPaymentId, ...(input.amountCents ? { amount: input.amountCents } : {}) };
+    // Increase's hold now, fetched fresh. "All" is sent as that explicit amount: with no amount, the
+    // sandbox releases only up to the original authorization, so an increment would stay held.
+    const heldCents = await bankHoldCents(deps, hold.pendingTransactionId);
+    if (heldCents === 0) {
+      throw new SandboxInputError("Increase shows nothing still held on that authorization. Sync from Increase to catch up.");
+    }
+    const amount = input.amountCents ?? heldCents;
+    if (amount > heldCents) {
+      throw new SandboxInputError(`Only ${formatCents(heldCents)} is still held. Enter that or less, or leave it blank to reverse all of it.`);
+    }
+    const params = { card_payment_id: hold.cardPaymentId, amount };
     return simulate(deps, {
       action: "card_reversal",
-      params: { ...params, pending_transaction_id: hold.pendingTransactionId },
+      params: { ...params, pending_transaction_id: hold.pendingTransactionId, reverse_all: input.amountCents === null },
       account,
       call: () => deps.increase.simulations.cardReversals.create(params),
       responseIds: (r) => ({ card_payment_id: r.id }),
       waitFor: () => [],
-      message: () =>
-        input.amountCents
-          ? `${hold.merchant ?? "The merchant"} reversed ${formatCents(input.amountCents)} of the authorization.`
-          : `${hold.merchant ?? "The merchant"} reversed the authorization. The hold is released.`,
+      message: async () => {
+        const { holdCents } = await getHoldState(deps.db, hold.pendingTransactionId);
+        const left = holdCents < 0 ? `${formatCents(-holdCents)} is still held.` : "The hold is released.";
+        return `${hold.merchant ?? "The merchant"} reversed ${formatCents(amount)} of the authorization. ${left}`;
+      },
     });
   });
 }
