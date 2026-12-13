@@ -1,0 +1,795 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { APIError } from "increase";
+import { ensureProfile } from "@/lib/auth/profile";
+import { type CurrentAccount, getCurrentAccount } from "@/lib/accounts/current";
+import type { Executor } from "@/lib/db/client";
+import {
+  auditLog,
+  businessAccounts,
+  cards,
+  externalObjects,
+  journalEntries,
+  simulationIntents,
+  webhookDeliveries,
+  webhookEvents,
+} from "@/lib/db/schema";
+import { toSafeInteger } from "@/lib/db/values";
+import { type IngestOutcome } from "@/lib/increase/ingest";
+import { pollEvents } from "@/lib/increase/poller";
+import { signIncreaseWebhook } from "@/lib/increase/verify";
+import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
+import { type Balances, getBalances } from "@/lib/ledger/balances";
+import { formatCents } from "@/lib/money";
+import type { SandboxDeps } from "./types";
+
+/**
+ * The Sandbox drawer ("Simulated outside world", PLAN §A). Each action simulates something outside
+ * the bank (a payroll deposit, a merchant), never our own product. Every action:
+ *  1. finds the current account on the server (the client only names objects; we check they're ours);
+ *  2. writes a `simulation_intents` row *before* calling Increase, then stores the IDs it returned
+ *     (for a refund, that row is the only link to the settlement it refunds: SPIKE Q3);
+ *  3. syncs from Increase with the same poller the backstop uses, so the result shows without waiting;
+ *  4. writes an `audit_log` row with the balances before and after.
+ *
+ * Money only reaches the ledger through ingestion. Nothing here posts a journal.
+ */
+
+export interface SyncResult {
+  polls: number;
+  outcomes: Record<IngestOutcome, number>;
+  ours: Balances | null;
+  bank: { currentCents: number; availableCents: number } | null;
+  /** Our ledger and available equal Increase's current and available balances. */
+  matchesBank: boolean | null;
+}
+
+export interface DuplicateOutcome {
+  mode: "replay" | "forged";
+  eventId: string;
+  originalEventId: string;
+  category: string;
+  associatedObjectId: string;
+  httpStatus: number;
+  /** What our webhook endpoint answered. */
+  outcome: string | null;
+  deliveryId: number | null;
+  deliverySource: string | null;
+  deliveryOutcome: string | null;
+  journalsBefore: number;
+  journalsAfter: number;
+  balancesBefore: Balances;
+  balancesAfter: Balances;
+}
+
+export interface SandboxResult {
+  ok: boolean;
+  action: string;
+  message: string;
+  intentId?: number;
+  responseIds?: Record<string, unknown>;
+  sync?: SyncResult;
+  duplicate?: DuplicateOutcome;
+}
+
+export class SandboxInputError extends Error {
+  override name = "SandboxInputError";
+}
+
+const DEFAULT_SYNC = { attempts: 6, waitMs: 1000 };
+
+const sleepFor = (deps: SandboxDeps) => deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+const nowOf = (deps: SandboxDeps) => (deps.now ? deps.now() : new Date());
+
+/** Increase errors as status and message only. Never the request, which can carry account numbers. */
+export function describeError(error: unknown): string {
+  if (error instanceof APIError) {
+    const body = error.error as { title?: string; detail?: string } | undefined;
+    const detail = [body?.title, body?.detail].filter(Boolean).join(": ");
+    return `Increase ${error.status ?? "error"}${detail ? `: ${detail}` : ""}`.slice(0, 300);
+  }
+  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
+}
+
+// ---------- shared steps ----------
+
+async function requireAccount(deps: SandboxDeps): Promise<CurrentAccount> {
+  const account = await getCurrentAccount(deps.db);
+  if (!account) throw new SandboxInputError("There is no open account. Open one first.");
+  return account;
+}
+
+function requireCard(account: CurrentAccount) {
+  if (!account.card) throw new SandboxInputError("This account has no card.");
+  return account.card;
+}
+
+async function recordIntent(deps: SandboxDeps, action: string, params: Record<string, unknown>): Promise<number> {
+  await ensureProfile(deps.db, deps.actor);
+  const [intent] = await deps.db
+    .insert(simulationIntents)
+    .values({ action, params, actorId: deps.actor.userId })
+    .returning({ id: simulationIntents.id });
+  return intent.id;
+}
+
+async function recordResponse(deps: SandboxDeps, intentId: number, ids: Record<string, unknown>): Promise<void> {
+  await deps.db.update(simulationIntents).set({ increaseResponseIds: ids }).where(eq(simulationIntents.id, intentId));
+}
+
+async function audit(
+  deps: SandboxDeps,
+  action: string,
+  targetId: string | null,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown>,
+): Promise<void> {
+  await ensureProfile(deps.db, deps.actor);
+  await deps.db.insert(auditLog).values({
+    actorId: deps.actor.userId,
+    actorRole: deps.actor.role,
+    action: `sandbox.${action}`,
+    targetType: "business_account",
+    targetId,
+    before,
+    after,
+  });
+}
+
+async function bankBalance(deps: SandboxDeps, increaseAccountId: string) {
+  try {
+    const b = await deps.increase.accounts.balance(increaseAccountId);
+    return { currentCents: b.current_balance, availableCents: b.available_balance };
+  } catch {
+    return null;
+  }
+}
+
+async function journalCount(exec: Executor, businessAccountId: string): Promise<number> {
+  const [row] = await exec.execute<{ n: string }>(
+    sql`select count(*) as n from journal_entries where business_account_id = ${businessAccountId}`,
+  );
+  return toSafeInteger(row?.n);
+}
+
+async function objectsMirrored(exec: Executor, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const rows = await exec
+    .select({ id: externalObjects.externalId })
+    .from(externalObjects)
+    .where(and(eq(externalObjects.provider, "increase"), inArray(externalObjects.externalId, ids)));
+  return rows.length === new Set(ids).size;
+}
+
+/**
+ * Runs the events poller until we've seen what we just did: every object in `waitFor` is mirrored
+ * and our balances equal Increase's (or `until` says so), or the attempts run out. Increase lists
+ * events a moment after the call that caused them, so the first poll can come up short.
+ */
+export async function syncFromIncrease(
+  deps: SandboxDeps,
+  account: Pick<CurrentAccount, "id" | "increaseAccountId"> | null,
+  options: { waitFor?: string[]; until?: () => Promise<boolean>; attempts?: number; waitMs?: number } = {},
+): Promise<SyncResult> {
+  const attempts = options.attempts ?? DEFAULT_SYNC.attempts;
+  const outcomes: Record<IngestOutcome, number> = { applied: 0, skipped: 0, duplicate_ignored: 0, failed: 0 };
+  let result: SyncResult = { polls: 0, outcomes, ours: null, bank: null, matchesBank: null };
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const polled = await pollEvents({ db: deps.db, increase: deps.increase });
+    for (const [k, v] of Object.entries(polled.outcomes)) outcomes[k as IngestOutcome] += v;
+    const ours = account ? await getBalances(deps.db, account.id) : null;
+    const bank = account ? await bankBalance(deps, account.increaseAccountId) : null;
+    const matchesBank =
+      ours && bank ? ours.ledgerCents === bank.currentCents && ours.availableCents === bank.availableCents : null;
+    result = { polls: attempt, outcomes, ours, bank, matchesBank };
+
+    const seen = await objectsMirrored(deps.db, options.waitFor ?? []);
+    const done = options.until ? await options.until() : seen && matchesBank !== false;
+    if (done) break;
+    if (attempt < attempts) await sleepFor(deps)(options.waitMs ?? DEFAULT_SYNC.waitMs);
+  }
+  return result;
+}
+
+interface SimulationSpec<T> {
+  action: string;
+  params: Record<string, unknown>;
+  account: CurrentAccount;
+  call: () => PromiseLike<T>;
+  responseIds: (response: T) => Record<string, unknown>;
+  /** Increase objects the sync should wait to see. */
+  waitFor: (response: T) => string[];
+  message: (response: T) => string;
+}
+
+/** Intent row → Increase call → response IDs → sync → audit. Failures are stored on the intent. */
+async function simulate<T>(deps: SandboxDeps, spec: SimulationSpec<T>): Promise<SandboxResult> {
+  const before = await getBalances(deps.db, spec.account.id);
+  const intentId = await recordIntent(deps, spec.action, spec.params);
+  let response: T;
+  try {
+    response = await spec.call();
+  } catch (error) {
+    const message = describeError(error);
+    await recordResponse(deps, intentId, { error: message });
+    await audit(deps, spec.action, spec.account.id, { balances: before }, { intent_id: intentId, error: message });
+    return { ok: false, action: spec.action, message, intentId };
+  }
+  const responseIds = spec.responseIds(response);
+  await recordResponse(deps, intentId, responseIds);
+  const sync = await syncFromIncrease(deps, spec.account, { waitFor: spec.waitFor(response).filter(Boolean) });
+  await audit(deps, spec.action, spec.account.id, { balances: before }, {
+    intent_id: intentId,
+    increase_response_ids: responseIds,
+    balances: sync.ours,
+  });
+  return { ok: true, action: spec.action, message: spec.message(response), intentId, responseIds, sync };
+}
+
+/** Runs an action, turning input problems into a failed result rather than an exception. */
+async function guarded(action: string, run: () => Promise<SandboxResult>): Promise<SandboxResult> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof SandboxInputError) return { ok: false, action, message: error.message };
+    throw error;
+  }
+}
+
+// ---------- account ----------
+
+async function createIncreaseAccount(deps: SandboxDeps, name: string) {
+  const account = await deps.increase.accounts.create({ name });
+  const accountNumber = await deps.increase.accountNumbers.create({ account_id: account.id, name: "Primary" });
+  const card = await deps.increase.cards.create({ account_id: account.id, description: "Business card" });
+  return { account, accountNumber, card };
+}
+
+/** Our rows for a new Increase account. Only the last four digits of the account number are kept. */
+async function insertAccountRows(
+  exec: Executor,
+  created: Awaited<ReturnType<typeof createIncreaseAccount>>,
+  name: string,
+): Promise<string> {
+  const [row] = await exec
+    .insert(businessAccounts)
+    .values({
+      name,
+      increaseAccountId: created.account.id,
+      increaseAccountNumberId: created.accountNumber.id,
+      routingNumber: created.accountNumber.routing_number,
+      accountNumberLast4: created.accountNumber.account_number.slice(-4),
+      openedAt: new Date(created.account.created_at),
+    })
+    .returning({ id: businessAccounts.id });
+  await exec.insert(cards).values({
+    businessAccountId: row.id,
+    increaseCardId: created.card.id,
+    last4: created.card.last4,
+    expMonth: created.card.expiration_month,
+    expYear: created.card.expiration_year,
+    status: created.card.status,
+  });
+  return row.id;
+}
+
+const createdIds = (c: Awaited<ReturnType<typeof createIncreaseAccount>>) => ({
+  account_id: c.account.id,
+  account_number_id: c.accountNumber.id,
+  card_id: c.card.id,
+});
+
+export async function openAccount(deps: SandboxDeps, input: { name: string }): Promise<SandboxResult> {
+  return guarded("open_account", async () => {
+    const name = input.name.trim();
+    if (!name) throw new SandboxInputError("Enter a business name.");
+    if (await getCurrentAccount(deps.db)) {
+      throw new SandboxInputError("An account is already open. Use Reset demo to start again with a new one.");
+    }
+    const intentId = await recordIntent(deps, "open_account", { name });
+    let created;
+    try {
+      created = await createIncreaseAccount(deps, name);
+    } catch (error) {
+      const message = describeError(error);
+      await recordResponse(deps, intentId, { error: message });
+      await audit(deps, "open_account", null, null, { intent_id: intentId, error: message });
+      return { ok: false, action: "open_account", message, intentId };
+    }
+    const businessAccountId = await insertAccountRows(deps.db, created, name);
+    const responseIds = createdIds(created);
+    await recordResponse(deps, intentId, responseIds);
+    await audit(deps, "open_account", businessAccountId, null, { intent_id: intentId, increase_response_ids: responseIds });
+    return {
+      ok: true,
+      action: "open_account",
+      message: `Opened ${name}, with an account number and a card ending ${created.card.last4}.`,
+      intentId,
+      responseIds,
+    };
+  });
+}
+
+export const RESET_FUNDING = { amountCents: 50000, sender: "ACME PAYROLL" };
+
+/**
+ * Archives the current account (the ledger is append-only: nothing is deleted), opens a fresh one
+ * with a card, and funds it $500, accepted at once (PLAN debrief "Before the call").
+ */
+export async function resetDemo(deps: SandboxDeps): Promise<SandboxResult> {
+  return guarded("reset_demo", async () => {
+    const current = await getCurrentAccount(deps.db);
+    const name = current?.name ?? "Corgi Demo Co";
+    const before = current ? await getBalances(deps.db, current.id) : null;
+    const intentId = await recordIntent(deps, "reset_demo", { archive_business_account_id: current?.id ?? null, name });
+    let created;
+    try {
+      created = await createIncreaseAccount(deps, name);
+    } catch (error) {
+      const message = describeError(error);
+      await recordResponse(deps, intentId, { error: message });
+      await audit(deps, "reset_demo", current?.id ?? null, { balances: before }, { intent_id: intentId, error: message });
+      return { ok: false, action: "reset_demo", message, intentId };
+    }
+    const businessAccountId = await deps.db.transaction(async (tx) => {
+      if (current) {
+        await tx
+          .update(businessAccounts)
+          .set({ status: "archived", archivedAt: new Date() })
+          .where(eq(businessAccounts.id, current.id));
+      }
+      return insertAccountRows(tx, created, name);
+    });
+    const responseIds = createdIds(created);
+    await recordResponse(deps, intentId, responseIds);
+    await audit(
+      deps,
+      "reset_demo",
+      businessAccountId,
+      { business_account_id: current?.id ?? null, balances: before },
+      { business_account_id: businessAccountId, intent_id: intentId, increase_response_ids: responseIds },
+    );
+
+    const funded = await fund(deps, { amountCents: RESET_FUNDING.amountCents, sender: RESET_FUNDING.sender, availableInMinutes: null });
+    return {
+      ok: funded.ok,
+      action: "reset_demo",
+      message: funded.ok
+        ? `Archived the old account and opened a new one, funded ${formatCents(RESET_FUNDING.amountCents)} from ${RESET_FUNDING.sender}.`
+        : `Opened a new account, but funding it failed: ${funded.message}`,
+      intentId,
+      responseIds: { ...responseIds, fund_intent_id: funded.intentId },
+      sync: funded.sync,
+    };
+  });
+}
+
+// ---------- fund ----------
+
+export async function fund(
+  deps: SandboxDeps,
+  input: { amountCents: number; sender: string; availableInMinutes: number | null },
+): Promise<SandboxResult> {
+  return guarded("inbound_ach_transfer", async () => {
+    const account = await requireAccount(deps);
+    if (!account.increaseAccountNumberId) throw new SandboxInputError("This account has no account number.");
+    const sender = input.sender.trim().toUpperCase();
+    if (!sender) throw new SandboxInputError("Enter the sender's name.");
+    const resolveAt =
+      input.availableInMinutes && input.availableInMinutes > 0
+        ? new Date(nowOf(deps).getTime() + input.availableInMinutes * 60_000).toISOString()
+        : undefined;
+    const params = {
+      account_number_id: account.increaseAccountNumberId,
+      amount: input.amountCents,
+      company_name: sender,
+      company_entry_description: "DEPOSIT",
+      ...(resolveAt ? { resolve_at: resolveAt } : {}),
+    };
+    return simulate(deps, {
+      action: "inbound_ach_transfer",
+      params,
+      account,
+      call: () => deps.increase.simulations.inboundACHTransfers.create(params),
+      responseIds: (r) => ({ inbound_ach_transfer_id: r.id, transaction_id: r.acceptance?.transaction_id ?? null }),
+      waitFor: (r) => [r.id, r.acceptance?.transaction_id ?? ""],
+      message: (r) =>
+        r.status === "pending"
+          ? `${sender} sent ${formatCents(input.amountCents)} by ACH. It's pending until Increase accepts it.`
+          : `${sender} sent ${formatCents(input.amountCents)} by ACH, accepted at once.`,
+    });
+  });
+}
+
+// ---------- merchant ----------
+
+export async function authorize(deps: SandboxDeps, input: { amountCents: number; merchant: string }): Promise<SandboxResult> {
+  return guarded("card_authorization", async () => {
+    const account = await requireAccount(deps);
+    const card = requireCard(account);
+    const merchant = input.merchant.trim().toUpperCase();
+    if (!merchant) throw new SandboxInputError("Enter the merchant's name.");
+    const params = { card_id: card.increaseCardId, amount: input.amountCents, merchant_descriptor: merchant };
+    return simulate(deps, {
+      action: "card_authorization",
+      params,
+      account,
+      call: () => deps.increase.simulations.cardAuthorizations.create(params),
+      responseIds: (r) => ({
+        pending_transaction_id: r.pending_transaction?.id ?? null,
+        declined_transaction_id: r.declined_transaction?.id ?? null,
+        card_payment_id: r.pending_transaction?.source.card_authorization?.card_payment_id ?? null,
+      }),
+      waitFor: (r) => [r.pending_transaction?.id ?? r.declined_transaction?.id ?? ""],
+      message: (r) =>
+        r.pending_transaction
+          ? `${merchant} authorized ${formatCents(input.amountCents)}: a hold until it settles.`
+          : `Increase declined ${merchant}'s ${formatCents(input.amountCents)} authorization${
+              r.declined_transaction?.source.card_decline?.reason ? ` (${r.declined_transaction.source.card_decline.reason})` : ""
+            }.`,
+    });
+  });
+}
+
+interface HoldRef {
+  pendingTransactionId: string;
+  cardPaymentId: string;
+  merchant: string | null;
+}
+
+/** The open card hold named by the form, checked against our mirror: it must be this account's. */
+async function requireOpenHold(deps: SandboxDeps, account: CurrentAccount, pendingTransactionId: string): Promise<HoldRef> {
+  const [row] = await deps.db
+    .select({ status: externalObjects.status, payload: externalObjects.payload })
+    .from(externalObjects)
+    .where(
+      and(
+        eq(externalObjects.provider, "increase"),
+        eq(externalObjects.objectType, "pending_transaction"),
+        eq(externalObjects.externalId, pendingTransactionId),
+        eq(externalObjects.businessAccountId, account.id),
+      ),
+    );
+  const payload = row?.payload as { description?: string; source?: { category?: string; card_authorization?: { card_payment_id?: string } } } | null;
+  const cardPaymentId = payload?.source?.card_authorization?.card_payment_id;
+  if (!row || payload?.source?.category !== "card_authorization" || !cardPaymentId) {
+    throw new SandboxInputError("Pick an open card hold on this account.");
+  }
+  if (row.status !== "pending") throw new SandboxInputError("That hold has already been released or settled in full.");
+  return { pendingTransactionId, cardPaymentId, merchant: payload?.description ?? null };
+}
+
+/**
+ * The drawer's Settle is a final settlement (DECISIONS 14:04): settle the amount, then reverse
+ * whatever the merchant didn't settle, as two real sandbox calls recorded on one intent row. The
+ * sync between them lets the ledger see the hold shrink to the remainder before it is released, so
+ * the breakdown reads −80 → −15 → 0 rather than one release of the whole $80.
+ */
+export async function settleFinal(
+  deps: SandboxDeps,
+  input: { pendingTransactionId: string; amountCents: number },
+): Promise<SandboxResult> {
+  return guarded("card_settlement", async () => {
+    const account = await requireAccount(deps);
+    const card = requireCard(account);
+    const hold = await requireOpenHold(deps, account, input.pendingTransactionId);
+    const before = await getBalances(deps.db, account.id);
+    const params = {
+      card_id: card.increaseCardId,
+      pending_transaction_id: hold.pendingTransactionId,
+      amount: input.amountCents,
+      final: true,
+    };
+    const intentId = await recordIntent(deps, "card_settlement", params);
+
+    let settlement;
+    try {
+      settlement = await deps.increase.simulations.cardSettlements.create({
+        card_id: params.card_id,
+        pending_transaction_id: params.pending_transaction_id,
+        amount: params.amount,
+      });
+    } catch (error) {
+      const message = describeError(error);
+      await recordResponse(deps, intentId, { error: message });
+      await audit(deps, "card_settlement", account.id, { balances: before }, { intent_id: intentId, error: message });
+      return { ok: false, action: "card_settlement", message, intentId };
+    }
+    const responseIds: Record<string, unknown> = { transaction_id: settlement.id, reversal_card_payment_id: null };
+    await recordResponse(deps, intentId, responseIds);
+
+    // Let the ledger record the partial settlement first.
+    const settlementKey = `txn:${settlement.id}`;
+    await syncFromIncrease(deps, account, {
+      until: async () =>
+        (await deps.db.select({ id: journalEntries.id }).from(journalEntries).where(eq(journalEntries.idempotencyKey, settlementKey)))
+          .length > 0,
+    });
+
+    // Then release whatever is still held, if anything: Increase's own state decides.
+    let message = `${hold.merchant ?? "The merchant"} settled ${formatCents(input.amountCents)}.`;
+    let ok = true;
+    const pending = await deps.increase.pendingTransactions.retrieve(hold.pendingTransactionId);
+    if (pending.status === "pending" && pending.held_amount < 0) {
+      try {
+        const reversal = await deps.increase.simulations.cardReversals.create({ card_payment_id: hold.cardPaymentId });
+        responseIds.reversal_card_payment_id = reversal.id;
+        message += ` The unsettled ${formatCents(-pending.held_amount)} hold was released.`;
+      } catch (error) {
+        ok = false;
+        responseIds.reversal_error = describeError(error);
+        message += ` Releasing the remaining ${formatCents(-pending.held_amount)} failed (${responseIds.reversal_error}); use Reverse to release it.`;
+      }
+      await recordResponse(deps, intentId, responseIds);
+    }
+
+    const sync = await syncFromIncrease(deps, account, { waitFor: [settlement.id] });
+    await audit(deps, "card_settlement", account.id, { balances: before }, {
+      intent_id: intentId,
+      increase_response_ids: responseIds,
+      balances: sync.ours,
+    });
+    return { ok, action: "card_settlement", message, intentId, responseIds, sync };
+  });
+}
+
+export async function reverseAuthorization(
+  deps: SandboxDeps,
+  input: { pendingTransactionId: string; amountCents: number | null },
+): Promise<SandboxResult> {
+  return guarded("card_reversal", async () => {
+    const account = await requireAccount(deps);
+    const hold = await requireOpenHold(deps, account, input.pendingTransactionId);
+    const params = { card_payment_id: hold.cardPaymentId, ...(input.amountCents ? { amount: input.amountCents } : {}) };
+    return simulate(deps, {
+      action: "card_reversal",
+      params: { ...params, pending_transaction_id: hold.pendingTransactionId },
+      account,
+      call: () => deps.increase.simulations.cardReversals.create(params),
+      responseIds: (r) => ({ card_payment_id: r.id }),
+      waitFor: () => [],
+      message: () =>
+        input.amountCents
+          ? `${hold.merchant ?? "The merchant"} reversed ${formatCents(input.amountCents)} of the authorization.`
+          : `${hold.merchant ?? "The merchant"} reversed the authorization. The hold is released.`,
+    });
+  });
+}
+
+export async function incrementAuthorization(
+  deps: SandboxDeps,
+  input: { pendingTransactionId: string; amountCents: number },
+): Promise<SandboxResult> {
+  return guarded("card_increment", async () => {
+    const account = await requireAccount(deps);
+    const hold = await requireOpenHold(deps, account, input.pendingTransactionId);
+    const params = { card_payment_id: hold.cardPaymentId, amount: input.amountCents };
+    return simulate(deps, {
+      action: "card_increment",
+      params: { ...params, pending_transaction_id: hold.pendingTransactionId },
+      account,
+      call: () => deps.increase.simulations.cardIncrements.create(params),
+      responseIds: (r) => ({ card_payment_id: r.id }),
+      waitFor: () => [],
+      message: () => `${hold.merchant ?? "The merchant"} increased the authorization by ${formatCents(input.amountCents)}.`,
+    });
+  });
+}
+
+export async function expireAuthorization(deps: SandboxDeps, input: { pendingTransactionId: string }): Promise<SandboxResult> {
+  return guarded("card_authorization_expiration", async () => {
+    const account = await requireAccount(deps);
+    const hold = await requireOpenHold(deps, account, input.pendingTransactionId);
+    const params = { card_payment_id: hold.cardPaymentId };
+    return simulate(deps, {
+      action: "card_authorization_expiration",
+      params: { ...params, pending_transaction_id: hold.pendingTransactionId },
+      account,
+      call: () => deps.increase.simulations.cardAuthorizationExpirations.create(params),
+      responseIds: (r) => ({ card_payment_id: r.id }),
+      waitFor: () => [],
+      message: () => `The ${hold.merchant ?? "merchant"} authorization expired. The hold is released.`,
+    });
+  });
+}
+
+/**
+ * A merchant refund of a settled charge (the brief's "reverses the settled charge"). The intent row
+ * follows B2's refund-link contract exactly: action `card_refund`, `params.transaction_id` is the
+ * settlement, and `increase_response_ids.transaction_id` is the refund.
+ */
+export async function refundCharge(deps: SandboxDeps, input: { transactionId: string }): Promise<SandboxResult> {
+  return guarded("card_refund", async () => {
+    const account = await requireAccount(deps);
+    const [settlement] = await deps.db
+      .select({ id: journalEntries.id, description: journalEntries.description })
+      .from(journalEntries)
+      .where(
+        and(
+          eq(journalEntries.idempotencyKey, `txn:${input.transactionId}`),
+          eq(journalEntries.kind, "card_settlement"),
+          eq(journalEntries.businessAccountId, account.id),
+        ),
+      );
+    if (!settlement) throw new SandboxInputError("Pick a settled card charge on this account.");
+    const params = { transaction_id: input.transactionId };
+    return simulate(deps, {
+      action: "card_refund",
+      params,
+      account,
+      call: () => deps.increase.simulations.cardRefunds.create(params),
+      responseIds: (r) => ({ transaction_id: r.id }),
+      waitFor: (r) => [r.id],
+      message: (r) => `${settlement.description ?? "The merchant"} refunded ${formatCents(r.amount)}.`,
+    });
+  });
+}
+
+// ---------- idempotency demos ----------
+
+interface StoredEvent {
+  eventId: string;
+  category: string;
+  associatedObjectType: string | null;
+  associatedObjectId: string;
+  rawBody: unknown;
+}
+
+async function requireStoredEvent(deps: SandboxDeps, account: CurrentAccount, eventId: string): Promise<StoredEvent> {
+  const [row] = await deps.db
+    .select({
+      eventId: webhookEvents.increaseEventId,
+      category: webhookEvents.category,
+      associatedObjectType: webhookEvents.associatedObjectType,
+      associatedObjectId: webhookEvents.associatedObjectId,
+      rawBody: webhookEvents.rawBody,
+    })
+    .from(webhookEvents)
+    .innerJoin(
+      externalObjects,
+      and(eq(externalObjects.provider, "increase"), eq(externalObjects.externalId, webhookEvents.associatedObjectId)),
+    )
+    .where(and(eq(webhookEvents.increaseEventId, eventId), eq(externalObjects.businessAccountId, account.id)));
+  if (!row?.associatedObjectId || !row.rawBody) throw new SandboxInputError("Pick a stored event for this account.");
+  return { ...row, associatedObjectId: row.associatedObjectId };
+}
+
+/**
+ * Posts a body to our own webhook endpoint, signed with our secret and a fresh timestamp, so it goes
+ * through the same front door as Increase's deliveries (signature check included).
+ */
+async function postSigned(
+  deps: SandboxDeps,
+  input: { eventId: string; rawBody: string; source: "ops_replay" | "demo_forged" },
+): Promise<{ httpStatus: number; outcome: string | null }> {
+  if (!deps.webhookSecret) throw new SandboxInputError("The webhook secret isn't configured, so we can't sign a delivery.");
+  const timestamp = Math.floor(nowOf(deps).getTime() / 1000);
+  const request = new Request(deps.webhookUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "webhook-id": input.eventId,
+      "webhook-timestamp": String(timestamp),
+      "webhook-signature": signIncreaseWebhook({ id: input.eventId, timestamp, rawBody: input.rawBody, secret: deps.webhookSecret }),
+      [DELIVERY_SOURCE_HEADER]: input.source,
+    },
+    body: input.rawBody,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const response = await deps.deliverWebhook(request);
+  const body = (await response.json().catch(() => null)) as { outcome?: string } | null;
+  return { httpStatus: response.status, outcome: body?.outcome ?? null };
+}
+
+async function deliveryDemo(
+  deps: SandboxDeps,
+  mode: "replay" | "forged",
+  input: { eventId: string },
+): Promise<SandboxResult> {
+  const action = mode === "replay" ? "replay_event" : "inject_duplicate";
+  return guarded(action, async () => {
+    const account = await requireAccount(deps);
+    const stored = await requireStoredEvent(deps, account, input.eventId);
+    const source = mode === "replay" ? "ops_replay" : "demo_forged";
+
+    // Replay: the stored body, same event ID. Forged: a new, clearly labelled event ID pointing at
+    // the same Increase object.
+    const eventId = mode === "replay" ? stored.eventId : `demo_forged_event_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    const body =
+      mode === "replay"
+        ? stored.rawBody
+        : {
+            id: eventId,
+            category: stored.category,
+            associated_object_type: stored.associatedObjectType,
+            associated_object_id: stored.associatedObjectId,
+            created_at: nowOf(deps).toISOString(),
+            type: "event",
+          };
+
+    const journalsBefore = await journalCount(deps.db, account.id);
+    const balancesBefore = await getBalances(deps.db, account.id);
+    const intentId = await recordIntent(deps, action, { event_id: eventId, original_event_id: stored.eventId });
+
+    let delivered;
+    try {
+      delivered = await postSigned(deps, { eventId, rawBody: JSON.stringify(body), source });
+    } catch (error) {
+      if (error instanceof SandboxInputError) throw error;
+      const message = describeError(error);
+      await recordResponse(deps, intentId, { error: message });
+      await audit(deps, action, account.id, { balances: balancesBefore }, { intent_id: intentId, error: message });
+      return { ok: false, action, message: `Couldn't reach our webhook endpoint: ${message}`, intentId };
+    }
+
+    const [delivery] = await deps.db
+      .select({ id: webhookDeliveries.id, source: webhookDeliveries.source, outcome: webhookDeliveries.outcome })
+      .from(webhookDeliveries)
+      .where(and(eq(webhookDeliveries.increaseEventId, eventId), eq(webhookDeliveries.source, source)))
+      .orderBy(desc(webhookDeliveries.id))
+      .limit(1);
+    const journalsAfter = await journalCount(deps.db, account.id);
+    const balancesAfter = await getBalances(deps.db, account.id);
+    const duplicate: DuplicateOutcome = {
+      mode,
+      eventId,
+      originalEventId: stored.eventId,
+      category: stored.category,
+      associatedObjectId: stored.associatedObjectId,
+      httpStatus: delivered.httpStatus,
+      outcome: delivered.outcome,
+      deliveryId: delivery?.id ?? null,
+      deliverySource: delivery?.source ?? null,
+      deliveryOutcome: delivery?.outcome ?? null,
+      journalsBefore,
+      journalsAfter,
+      balancesBefore,
+      balancesAfter,
+    };
+    const responseIds = { event_id: eventId, http_status: delivered.httpStatus, outcome: delivered.outcome, delivery_id: delivery?.id ?? null };
+    await recordResponse(deps, intentId, responseIds);
+    await audit(deps, action, account.id, { balances: balancesBefore, journals: journalsBefore }, {
+      intent_id: intentId,
+      ...responseIds,
+      balances: balancesAfter,
+      journals: journalsAfter,
+    });
+    const unchanged = journalsAfter === journalsBefore && sameBalances(balancesBefore, balancesAfter);
+    return {
+      ok: delivered.httpStatus === 200,
+      action,
+      message:
+        `${mode === "replay" ? "Replayed" : "Injected a forged duplicate of"} ${stored.category}: ` +
+        `${delivered.outcome ?? `HTTP ${delivered.httpStatus}`}. ` +
+        (unchanged ? "No new journals, balances unchanged." : "The ledger changed: see the breakdown."),
+      intentId,
+      responseIds,
+      duplicate,
+    };
+  });
+}
+
+function sameBalances(a: Balances, b: Balances): boolean {
+  return (
+    a.ledgerCents === b.ledgerCents &&
+    a.availableCents === b.availableCents &&
+    a.holdsCents === b.holdsCents &&
+    a.pendingIncomingCents === b.pendingIncomingCents
+  );
+}
+
+export const replayEvent = (deps: SandboxDeps, input: { eventId: string }) => deliveryDemo(deps, "replay", input);
+export const injectDuplicate = (deps: SandboxDeps, input: { eventId: string }) => deliveryDemo(deps, "forged", input);
+
+/** The "Sync from Increase" button and the auto-refresh while something is pending: one poll. */
+export async function syncNow(deps: SandboxDeps): Promise<SandboxResult> {
+  const account = await getCurrentAccount(deps.db);
+  const sync = await syncFromIncrease(deps, account, { attempts: 1 });
+  const applied = sync.outcomes.applied;
+  return {
+    ok: sync.outcomes.failed === 0,
+    action: "sync",
+    message: applied > 0 ? `Synced: ${applied} new event${applied === 1 ? "" : "s"} applied.` : "Synced: nothing new from Increase.",
+    sync,
+  };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCents } from "@/lib/money";
+import { centsToInputValue, formatCents, parseDollarsToCents } from "@/lib/money";
 
 describe("formatCents", () => {
   it.each([
@@ -41,4 +41,42 @@ describe("formatCents", () => {
       expect(() => formatCents(value)).toThrow(RangeError);
     },
   );
+});
+
+describe("parseDollarsToCents", () => {
+  it.each([
+    ["65", 6500],
+    ["65.5", 6550],
+    ["65.05", 6505],
+    ["80.00", 8000],
+    ["$80.00", 8000],
+    [" 1,234.56 ", 123456],
+    ["0.01", 1],
+    ["1000000", 100_000_000],
+  ])("parses %j as %i cents", (input, cents) => {
+    expect(parseDollarsToCents(input)).toBe(cents);
+  });
+
+  it.each(["", "0", "0.00", "-5", "5.001", "1e3", "abc", "65.", ".5", "1000000.01", "12.3.4", "NaN"])(
+    "rejects %j",
+    (input) => {
+      expect(parseDollarsToCents(input)).toBeNull();
+    },
+  );
+});
+
+describe("centsToInputValue", () => {
+  it.each([
+    [8000, "80.00"],
+    [1505, "15.05"],
+    [1, "0.01"],
+    [0, "0.00"],
+  ])("formats %i as %s", (cents, text) => {
+    expect(centsToInputValue(cents)).toBe(text);
+  });
+
+  it("refuses negatives and fractions", () => {
+    expect(() => centsToInputValue(-1)).toThrow(RangeError);
+    expect(() => centsToInputValue(1.5)).toThrow(RangeError);
+  });
 });

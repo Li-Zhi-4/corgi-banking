@@ -18,3 +18,26 @@ export function formatCents(cents: number): string {
   const sign = cents < 0 ? MINUS : "";
   return `${sign}$${dollarsFormat.format(dollars)}.${String(remainder).padStart(2, "0")}`;
 }
+
+/** The most a drawer amount field accepts: $1,000,000.00. Sandbox demo amounts are far smaller. */
+export const MAX_INPUT_CENTS = 100_000_000;
+
+/**
+ * Parses a dollar amount typed by a person ("65", "65.5", "1,234.56", "$80.00") into integer cents,
+ * by string, never through a float. Returns null for anything else, including zero, negatives and
+ * more than two decimal places.
+ */
+export function parseDollarsToCents(input: string): number | null {
+  const text = input.trim().replace(/^\$/, "").replaceAll(",", "");
+  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_INPUT_CENTS) return null;
+  return cents;
+}
+
+/** Cents as a plain dollar string for a form field's default value: 8000 -> "80.00". */
+export function centsToInputValue(cents: number): string {
+  if (!Number.isSafeInteger(cents) || cents < 0) throw new RangeError(`Expected non-negative integer cents, got ${cents}`);
+  return `${(cents - (cents % 100)) / 100}.${String(cents % 100).padStart(2, "0")}`;
+}
