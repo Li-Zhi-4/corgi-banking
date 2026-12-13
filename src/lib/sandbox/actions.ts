@@ -19,6 +19,8 @@ import { type IngestOutcome } from "@/lib/increase/ingest";
 import { pollEvents } from "@/lib/increase/poller";
 import { signIncreaseWebhook } from "@/lib/increase/verify";
 import { DELIVERY_SOURCE_HEADER } from "@/lib/increase/webhook-handler";
+import { armDropNextInboundAch, disarmFaults, getFaultState } from "@/lib/faults/state";
+import type { InboundACHTransfer } from "@/lib/increase/types";
 import { type Balances, getBalances, getHoldState } from "@/lib/ledger/balances";
 import { formatCents } from "@/lib/money";
 import { paymentStateFromTransfer } from "@/lib/payments/status";
@@ -380,6 +382,20 @@ export async function fund(
   deps: SandboxDeps,
   input: { amountCents: number; sender: string; availableInMinutes: number | null },
 ): Promise<SandboxResult> {
+  return fundInbound(deps, input);
+}
+
+/** How the lost-webhooks fault changes the fund flow's sync: it waits for the drop, not for the money. */
+interface FundSyncOverride {
+  waitFor: (r: InboundACHTransfer) => string[];
+  until: (r: InboundACHTransfer) => () => Promise<boolean>;
+}
+
+async function fundInbound(
+  deps: SandboxDeps,
+  input: { amountCents: number; sender: string; availableInMinutes: number | null },
+  override?: FundSyncOverride,
+): Promise<SandboxResult> {
   return guarded("inbound_ach_transfer", async () => {
     const account = await requireAccount(deps);
     if (!account.increaseAccountNumberId) throw new SandboxInputError("This account has no account number.");
@@ -402,13 +418,73 @@ export async function fund(
       account,
       call: () => deps.increase.simulations.inboundACHTransfers.create(params),
       responseIds: (r) => ({ inbound_ach_transfer_id: r.id, transaction_id: r.acceptance?.transaction_id ?? null }),
-      waitFor: (r) => [r.id, r.acceptance?.transaction_id ?? ""],
+      waitFor: override?.waitFor ?? ((r) => [r.id, r.acceptance?.transaction_id ?? ""]),
+      ...(override ? { until: override.until } : {}),
       message: (r) =>
         r.status === "pending"
           ? `${sender} sent ${formatCents(input.amountCents)} by ACH. It's pending until Increase accepts it.`
           : `${sender} sent ${formatCents(input.amountCents)} by ACH, accepted at once.`,
     });
   });
+}
+
+// ---------- fault injection (ops only, simulated) ----------
+
+export const LOST_WEBHOOKS_FUNDING = { amountCents: 20000, sender: "LOST WEBHOOK CO" };
+
+/**
+ * "Fund $X with its webhooks lost" (D-1): arms the drop for the next new inbound ACH transfer, sends
+ * the credit, and syncs until that transfer is seen and dropped. The balances won't match the bank:
+ * that is the point, so the sync doesn't wait for them. If the drop wasn't claimed (the call failed,
+ * or the events didn't show up in time), it is disarmed, so it can't catch a later credit by surprise.
+ */
+export async function fundWithLostWebhooks(deps: SandboxDeps, input: { amountCents: number; sender: string }): Promise<SandboxResult> {
+  const action = "fault_lost_webhooks";
+  return guarded(action, async () => {
+    await requireAccount(deps);
+    await armDropNextInboundAch(deps.db, deps.actor);
+    const isDropped = (transferId: string) => async () => (await getFaultState(deps.db)).droppedUnits.includes(transferId);
+    let funded: SandboxResult;
+    try {
+      funded = await fundInbound(deps, { ...input, availableInMinutes: null }, { waitFor: (r) => [r.id], until: (r) => isDropped(r.id) });
+    } catch (error) {
+      await disarmIfUnclaimed(deps);
+      throw error;
+    }
+    const transferId = funded.responseIds?.inbound_ach_transfer_id;
+    const sync = funded.sync ? { ...funded.sync, matchesBank: null } : undefined;
+    if (funded.ok && typeof transferId === "string" && (await isDropped(transferId)())) {
+      return {
+        ...funded,
+        action,
+        sync,
+        message: `+${formatCents(input.amountCents)} is at Increase but not in our ledger. Run reconciliation, then Re-sync from the discrepancy.`,
+      };
+    }
+    const disarmed = await disarmIfUnclaimed(deps);
+    const why = funded.ok
+      ? "Increase took the credit, but we didn't see its webhooks in time to drop them"
+      : `The credit failed: ${funded.message}`;
+    return { ...funded, ok: false, action, sync, message: `${why}.${disarmed ? " The fault was disarmed." : ""}` };
+  });
+}
+
+async function disarmIfUnclaimed(deps: SandboxDeps): Promise<boolean> {
+  if (!(await getFaultState(deps.db)).dropNext) return false;
+  await disarmFaults(deps.db, deps.actor);
+  return true;
+}
+
+/** The settlement's journal, if posted: whether the offset fault hit it, and by how much. */
+async function settlementFault(deps: SandboxDeps, settlement: { id: string; amount: number }) {
+  const [row] = await deps.db.execute<{ fault_injected: boolean; posted: string | null }>(sql`
+    select j.fault_injected,
+           (select sum(l.amount_cents) from ledger_lines l
+             where l.journal_id = j.id and l.ledger_account_code = 'cust_posted') as posted
+      from journal_entries j
+     where j.idempotency_key = ${`txn:${settlement.id}`}`);
+  if (!row) return null;
+  return { faultInjected: row.fault_injected, offsetCents: toSafeInteger(row.posted) - settlement.amount };
 }
 
 // ---------- merchant ----------
@@ -542,13 +618,36 @@ export async function settleFinal(
       await recordResponse(deps, intentId, responseIds);
     }
 
-    const sync = await syncFromIncrease(deps, account, { waitFor: [settlement.id] });
+    // With the settlement-offset fault armed (or already applied to this settlement), our balances
+    // won't match the bank's, so stop once the settlement is posted and the remainder released.
+    const posted = await settlementFault(deps, settlement);
+    const faulted = posted ? posted.faultInjected : (await getFaultState(deps.db)).settlementOffsetCents !== null;
+    let sync = await syncFromIncrease(
+      deps,
+      account,
+      faulted
+        ? {
+            waitFor: [settlement.id],
+            until: async () =>
+              (await settlementFault(deps, settlement)) !== null &&
+              (reversedCents === 0 || (await getHoldState(deps.db, hold.pendingTransactionId)).holdCents === 0),
+          }
+        : { waitFor: [settlement.id] },
+    );
     if (reversedCents > 0) {
       const { holdCents } = await getHoldState(deps.db, hold.pendingTransactionId);
       message +=
         holdCents < 0
           ? ` Released ${formatCents(reversedCents)} of the unsettled hold; ${formatCents(-holdCents)} is still held.`
           : ` The unsettled ${formatCents(reversedCents)} hold was released.`;
+    }
+    if (faulted) {
+      const fault = await settlementFault(deps, settlement);
+      if (fault?.faultInjected) {
+        message += ` Fault injected: our ledger is ${formatCents(Math.abs(fault.offsetCents))} off Increase until an ops adjustment.`;
+      }
+      // "Still catching up with the bank" would mislead: it won't catch up on its own.
+      sync = { ...sync, matchesBank: null };
     }
     await audit(deps, "card_settlement", account.id, { balances: before }, {
       intent_id: intentId,

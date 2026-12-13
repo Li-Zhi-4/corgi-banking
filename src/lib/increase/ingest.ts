@@ -15,6 +15,15 @@ import { toSafeInteger } from "@/lib/ledger/balances";
 import { type PendingSnapshot, convergeHold } from "@/lib/ledger/holds";
 import { mapTransactionCategory, transactionLines } from "@/lib/ledger/mapping";
 import { postJournal } from "@/lib/ledger/post-journal";
+import {
+  DROPPED_BY_DEMO,
+  addDroppedUnit,
+  claimDropNext,
+  claimSettlementOffset,
+  isUnitDropped,
+  removeDroppedUnit,
+} from "@/lib/faults/state";
+import { formatCents } from "@/lib/money";
 import { convergeOutboundPayment } from "@/lib/payments/status";
 import type {
   ACHTransfer,
@@ -50,6 +59,16 @@ import type {
  *
  * Failures are stored on the event (`failed`, with the error) and the caller still answers 200:
  * sandbox webhooks are never retried, so recovery is ours (the poller, ops Retry and Re-sync).
+ *
+ * Ops **Re-sync** (`resyncObject`) runs the same steps 6–8 for one object's unit, with no event.
+ *
+ * Simulated faults (ops-only, for the reconciliation demo; `src/lib/faults/state.ts`). With nothing
+ * armed, both are inert:
+ *  - lost webhooks: after step 6, an event of a unit in `fault_dropped_units`, or the first event of
+ *    a new unit that claims `fault_drop_next_unit`, is recorded `dropped_by_demo` and not applied;
+ *  - settlement offset: a card settlement posted while `fault_settlement_offset_cents` is armed
+ *    consumes it and posts off by that much, flagged `fault_injected`.
+ * Re-sync ignores both, and clears the unit's drop.
  */
 
 export interface IngestDeps {
@@ -75,6 +94,11 @@ export interface IngestResult {
   journalIds: number[];
   skipReason?: string;
   error?: string;
+  /**
+   * The lost-webhooks fault dropped this delivery: `outcome` is `skipped` (the event's status) and
+   * the delivery row's outcome is `dropped_by_demo`.
+   */
+  droppedByDemo?: boolean;
 }
 
 /** The object types an event can ring the doorbell of. */
@@ -215,7 +239,15 @@ interface ApplyContext {
   businessAccountId: string;
   increaseAccountId: string;
   source: JournalSource;
-  event: IncreaseEventBody;
+  /** The event being applied; null for a re-sync. */
+  event: IncreaseEventBody | null;
+  /** Whether the armed settlement offset applies. Events: yes. Re-sync: never. */
+  applyFaults: boolean;
+}
+
+/** An event already applied, or skipped for good, is a duplicate. An event the fault dropped is not. */
+function isSettled(row: { status: string; lastError: string | null }): boolean {
+  return row.status === "applied" || (row.status === "skipped" && row.lastError !== DROPPED_BY_DEMO);
 }
 
 export async function ingestEvent(deps: IngestDeps, input: IngestInput): Promise<IngestResult> {
@@ -241,7 +273,7 @@ export async function ingestEvent(deps: IngestDeps, input: IngestInput): Promise
 
   await db
     .update(webhookDeliveries)
-    .set({ outcome: result.outcome, error: result.error ?? null })
+    .set({ outcome: result.droppedByDemo ? DROPPED_BY_DEMO : result.outcome, error: result.error ?? null })
     .where(eq(webhookDeliveries.id, delivery.id));
   return { ...result, deliveryId: delivery.id };
 }
@@ -252,10 +284,10 @@ async function processEvent(deps: IngestDeps, input: IngestInput): Promise<Omit<
 
   // Fast path for a repeat delivery: no Increase calls. The authoritative check is the insert below.
   const [seen] = await db
-    .select({ status: webhookEvents.status })
+    .select({ status: webhookEvents.status, lastError: webhookEvents.lastError })
     .from(webhookEvents)
     .where(eq(webhookEvents.increaseEventId, event.id));
-  if (seen && (seen.status === "applied" || seen.status === "skipped")) {
+  if (seen && isSettled(seen)) {
     return { outcome: "duplicate_ignored", journalIds: [] };
   }
 
@@ -280,6 +312,7 @@ async function processEvent(deps: IngestDeps, input: IngestInput): Promise<Omit<
       increaseAccountId: prepared.increaseAccountId,
       source: JOURNAL_SOURCE[input.source],
       event,
+      applyFaults: true,
     };
     let journalIds: number[];
     if (route.kind === "mirror") {
@@ -289,11 +322,29 @@ async function processEvent(deps: IngestDeps, input: IngestInput): Promise<Omit<
       journalIds = [];
     } else {
       if (!prepared.unit) throw new Error(`No money unit for event ${event.id}`);
-      journalIds = await convergeUnit(tx, increase, ctx, prepared.unit, {
-        pendingTransactionId: route.objectType === "pending_transaction" ? event.associated_object_id : null,
-        transaction: route.objectType === "transaction" ? (prepared.transaction ?? null) : null,
-        transactionId: route.objectType === "transaction" ? event.associated_object_id : null,
-      });
+      const unit = prepared.unit;
+      const converged = await convergeUnit(
+        tx,
+        increase,
+        ctx,
+        unit,
+        {
+          pendingTransactionId: route.objectType === "pending_transaction" ? event.associated_object_id : null,
+          transaction: route.objectType === "transaction" ? (prepared.transaction ?? null) : null,
+          transactionId: route.objectType === "transaction" ? event.associated_object_id : null,
+        },
+        (unitRow) => lostWebhooksFault(tx, unit, unitRow.created),
+      );
+      if (converged === "dropped") {
+        // The lost-webhooks fault: recorded, never applied. The event stays retryable, so once ops
+        // re-syncs the unit a replay of it applies (and finds nothing left to post).
+        await tx
+          .update(webhookEvents)
+          .set({ status: "skipped", skipReason: "Dropped by the lost-webhooks fault (simulated)", lastError: DROPPED_BY_DEMO })
+          .where(eq(webhookEvents.id, claim.eventRowId));
+        return { outcome: "skipped" as const, journalIds: [], skipReason: DROPPED_BY_DEMO, droppedByDemo: true };
+      }
+      journalIds = converged;
     }
 
     await tx
@@ -391,10 +442,27 @@ interface Doorbell {
   transaction: Transaction | null;
 }
 
-/** Steps 6–8, inside the DB transaction. Returns the journals created. */
-async function convergeUnit(tx: Tx, increase: IncreaseReader, ctx: ApplyContext, unit: MoneyUnit, doorbell: Doorbell): Promise<number[]> {
+/**
+ * Runs once the unit's row is locked, before anything is fetched or converged: the event path's
+ * lost-webhooks check, or re-sync clearing it. "drop" stops there, with nothing converged.
+ */
+type UnderUnitLock = (unitRow: LockedMirror) => Promise<"converge" | "drop">;
+
+/**
+ * Steps 6–8, inside the DB transaction, shared by events and re-sync. Returns the journals created,
+ * or "dropped" when `underLock` says so.
+ */
+async function convergeUnit(
+  tx: Tx,
+  increase: IncreaseReader,
+  ctx: ApplyContext,
+  unit: MoneyUnit,
+  doorbell: Doorbell,
+  underLock: UnderUnitLock,
+): Promise<number[] | "dropped"> {
   // Step 6: the unit's lock, first, for every event of this purchase or transfer.
   const unitRow = await lockMirror(tx, unit.type, unit.id, ctx.businessAccountId);
+  if ((await underLock(unitRow)) === "drop") return "dropped";
 
   // Step 7: the unit, fetched under its lock, says which holds and Transactions belong to it.
   const records = await fetchUnitRecords(tx, increase, ctx, unit, unitRow.id);
@@ -437,10 +505,10 @@ async function convergeUnit(tx: Tx, increase: IncreaseReader, ctx: ApplyContext,
       mirrorStatus: row.status,
       effectiveAt: holdEffectiveAt(pending, {
         alongsideTransactionAt: latestAlongside(toPost, unit, id),
-        eventCreatedAt: ctx.event.created_at,
+        eventCreatedAt: ctx.event?.created_at ?? resyncChangeAt(pending, row.status),
       }),
       source: ctx.source,
-      increaseEventId: ctx.event.id,
+      increaseEventId: ctx.event?.id ?? null,
     });
     // A refused (stale) copy leaves the completed mirror as it was.
     if (result.accepted) await updateMirror(tx, row.id, "pending_transaction", pending);
@@ -454,6 +522,105 @@ async function convergeUnit(tx: Tx, increase: IncreaseReader, ctx: ApplyContext,
     journalIds.push(...(await postTransaction(tx, txn, ctx)));
   }
   return journalIds;
+}
+
+/**
+ * A re-sync has no event time for a hold change it finds. A hold we've never seen (its mirror was
+ * only just created) is placed as of the Pending Transaction's creation, as its event would have;
+ * a later change we missed is as of now, when we learned of it.
+ */
+function resyncChangeAt(pending: Pick<PendingTransaction, "created_at">, mirrorStatus: string | null): string {
+  return mirrorStatus === null ? pending.created_at : new Date().toISOString();
+}
+
+/**
+ * The lost-webhooks fault (D-1), under the unit's lock. A unit already dropped stays dropped. A new
+ * unit (its mirror row didn't exist before this event) claims an armed drop for its type: exactly
+ * one claimant deletes the flag, and its unit joins the dropped list. Lock order: the unit row
+ * (held), then the app_state rows.
+ */
+async function lostWebhooksFault(tx: Tx, unit: MoneyUnit, isNewUnit: boolean): Promise<"converge" | "drop"> {
+  if (await isUnitDropped(tx, unit.id)) return "drop";
+  if (isNewUnit && (await claimDropNext(tx, unit.type))) {
+    await addDroppedUnit(tx, unit.id);
+    return "drop";
+  }
+  return "converge";
+}
+
+export type ResyncObjectType = DoorbellType;
+
+export interface ResyncResult {
+  unitType: MoneyUnit["type"];
+  unitId: string;
+  /** Journals posted by this re-sync (none when we were already in step with Increase). */
+  journalIds: number[];
+}
+
+/**
+ * Ops Re-sync: fetches the object, finds its money unit (the same routing as events) and converges
+ * that unit with the same lock and steps 6–8 as `ingestEvent`, outside the event path: no event or
+ * delivery row. Journals get source `resync` and no event ID. It clears the unit's lost-webhooks
+ * drop in the same transaction, and never consumes an armed fault: a settlement it posts goes in at
+ * its true amount. Idempotent: a second call posts nothing.
+ */
+export async function resyncObject(
+  deps: IngestDeps,
+  input: { objectType: ResyncObjectType; externalId: string },
+): Promise<ResyncResult> {
+  const { db, increase } = deps;
+  const located = await locateForResync(deps, input);
+  return db.transaction(async (tx) => {
+    const ctx: ApplyContext = {
+      businessAccountId: located.businessAccountId,
+      increaseAccountId: located.increaseAccountId,
+      source: "resync",
+      event: null,
+      applyFaults: false,
+    };
+    const converged = await convergeUnit(tx, increase, ctx, located.unit, located.doorbell, async () => {
+      await removeDroppedUnit(tx, located.unit.id);
+      return "converge";
+    });
+    if (converged === "dropped") throw new Error(`Re-sync of ${located.unit.id} was dropped`);
+    return { unitType: located.unit.type, unitId: located.unit.id, journalIds: converged };
+  });
+}
+
+/** Step 3 for a re-sync: the object, always fetched fresh, names its unit and account. */
+async function locateForResync(
+  deps: IngestDeps,
+  input: { objectType: ResyncObjectType; externalId: string },
+): Promise<{ businessAccountId: string; increaseAccountId: string; unit: MoneyUnit; doorbell: Doorbell }> {
+  const { db, increase } = deps;
+  const id = input.externalId;
+  let increaseAccountId: string;
+  let unit: MoneyUnit;
+  let doorbell: Doorbell = { pendingTransactionId: null, transactionId: null, transaction: null };
+  switch (input.objectType) {
+    case "transaction": {
+      const txn = await increase.transactions.retrieve(id);
+      increaseAccountId = txn.account_id;
+      unit = unitOfTransaction(txn);
+      doorbell = { pendingTransactionId: null, transactionId: txn.id, transaction: txn };
+      break;
+    }
+    case "pending_transaction": {
+      const pending = await increase.pendingTransactions.retrieve(id);
+      increaseAccountId = pending.account_id;
+      unit = unitOfPendingTransaction(pending);
+      doorbell = { pendingTransactionId: pending.id, transactionId: null, transaction: null };
+      break;
+    }
+    default: {
+      const object = await fetchMutableObject(increase, input.objectType, id);
+      increaseAccountId = object.account_id;
+      unit = { type: input.objectType, id };
+    }
+  }
+  const prepared = await withIncreaseAccount(db, increaseAccountId, {});
+  if (prepared.skip !== undefined) throw new Error(`Can't re-sync ${id}: ${prepared.skip}`);
+  return { businessAccountId: prepared.businessAccountId, increaseAccountId, unit, doorbell };
 }
 
 /** Fetches the unit under its lock, updates its mirror, and returns the records it lists. */
@@ -519,6 +686,11 @@ async function postedTransactionIds(tx: Tx, transactionIds: string[]): Promise<S
 async function postTransaction(tx: Tx, txn: Transaction, ctx: ApplyContext): Promise<number[]> {
   const mapping = mapTransactionCategory(txn.source.category);
   const link = txn.source.category === "card_refund" ? await linkRefund(tx, txn, ctx.businessAccountId) : null;
+  // The settlement-offset fault: only on the event path, and only for a settlement not yet posted
+  // (callers post only those, under the unit's lock). Holds are untouched. The key stays `txn:{id}`,
+  // so a later re-sync or replay can't fix it: that takes an ops adjustment.
+  const offsetCents =
+    ctx.applyFaults && txn.source.category === "card_settlement" ? await claimSettlementOffset(tx, txn.amount) : null;
   const posted = await postJournal(tx, {
     businessAccountId: ctx.businessAccountId,
     kind: mapping.kind,
@@ -528,12 +700,18 @@ async function postTransaction(tx: Tx, txn: Transaction, ctx: ApplyContext): Pro
     effectiveAt: txn.created_at,
     externalObjectType: "transaction",
     externalObjectId: txn.id,
-    increaseEventId: ctx.event.id,
-    description: txn.description,
+    increaseEventId: ctx.event?.id ?? null,
+    description:
+      offsetCents === null
+        ? txn.description
+        : `${txn.description} [simulated fault: posted ${formatCents(offsetCents)} off Increase's amount]`,
     relatedJournalId: link?.relatedJournalId ?? null,
     linkMethod: link?.linkMethod ?? null,
-    lines: transactionLines(mapping, txn.amount),
+    lines: transactionLines(mapping, offsetCents === null ? txn.amount : txn.amount + offsetCents),
+    ...(offsetCents === null ? {} : { faultInjected: true }),
   });
+  // Can't happen under the lock; if it did, the consumed offset must not vanish with nothing posted.
+  if (offsetCents !== null && !posted.created) throw new Error(`Settlement ${txn.id} was already posted; offset not applied`);
   if (posted.created && !mapping.mapped) {
     // PLAN E11: never drop money silently. It's posted to suspense; ops gets a case.
     await tx.execute(sql`
@@ -618,12 +796,12 @@ async function claimEvent(tx: Tx, input: IngestInput): Promise<{ eventRowId: num
   if (inserted.length > 0) return { eventRowId: inserted[0].id };
 
   const [existing] = await tx
-    .select({ id: webhookEvents.id, status: webhookEvents.status })
+    .select({ id: webhookEvents.id, status: webhookEvents.status, lastError: webhookEvents.lastError })
     .from(webhookEvents)
     .where(eq(webhookEvents.increaseEventId, event.id))
     .for("update");
   if (!existing) throw new Error(`Event ${event.id} conflicted but could not be read back`);
-  if (existing.status === "applied" || existing.status === "skipped") return "duplicate";
+  if (isSettled(existing)) return "duplicate";
   await tx
     .update(webhookEvents)
     .set({ status: "received", attempts: sql`${webhookEvents.attempts} + 1` })
@@ -650,7 +828,9 @@ async function recordFailure(db: Db, input: IngestInput, message: string): Promi
     .onConflictDoUpdate({
       target: webhookEvents.increaseEventId,
       set: { status: "failed", lastError: message, attempts: sql`${webhookEvents.attempts} + 1` },
-      setWhere: sql`${webhookEvents.status} not in ('applied', 'skipped')`,
+      // Not once applied or skipped for good. An event the lost-webhooks fault dropped is retryable.
+      setWhere: sql`${webhookEvents.status} <> 'applied'
+        and (${webhookEvents.status} <> 'skipped' or ${webhookEvents.lastError} is not distinct from ${DROPPED_BY_DEMO})`,
     });
 }
 
@@ -662,17 +842,25 @@ async function findMirror(db: Db, externalId: string): Promise<{ businessAccount
   return row ?? null;
 }
 
+interface LockedMirror {
+  id: number;
+  status: string | null;
+  /** This call inserted the row: the object had no mirror before. */
+  created: boolean;
+}
+
 /** Upserts the mirror row (a placeholder on first sight) and locks it FOR UPDATE. */
 async function lockMirror(
   tx: Tx,
   objectType: ExternalObjectType,
   externalId: string,
   businessAccountId: string,
-): Promise<{ id: number; status: string | null }> {
-  await tx
+): Promise<LockedMirror> {
+  const inserted = await tx
     .insert(externalObjects)
     .values({ provider: "increase", objectType, externalId, businessAccountId })
-    .onConflictDoNothing({ target: [externalObjects.provider, externalObjects.externalId] });
+    .onConflictDoNothing({ target: [externalObjects.provider, externalObjects.externalId] })
+    .returning({ id: externalObjects.id });
   const [row] = await tx
     .select({
       id: externalObjects.id,
@@ -687,7 +875,7 @@ async function lockMirror(
   if (row.objectType !== objectType || row.businessAccountId !== businessAccountId) {
     throw new Error(`Mirror row for ${externalId} does not match (${row.objectType}, ${row.businessAccountId})`);
   }
-  return { id: row.id, status: row.status };
+  return { id: row.id, status: row.status, created: inserted.length > 0 };
 }
 
 type MutableObjectType = Exclude<ExternalObjectType, "transaction">;
