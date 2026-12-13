@@ -1,4 +1,8 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { getCurrentAccount } from "@/lib/accounts/current";
+import { auditLog, profiles, webhookDeliveries } from "@/lib/db/schema";
+import { armOffset, disarm } from "@/lib/faults/actions";
 import {
   DROPPED_BY_DEMO,
   armDropNextInboundAch,
@@ -6,9 +10,14 @@ import {
   disarmFaults,
   getFaultState,
 } from "@/lib/faults/state";
+import { resyncObject } from "@/lib/increase/ingest";
 import { pollEvents } from "@/lib/increase/poller";
-import { getHoldState } from "@/lib/ledger/balances";
+import { getBalances, getHoldState } from "@/lib/ledger/balances";
+import { LOST_WEBHOOKS_FUNDING, authorize, fund, fundWithLostWebhooks, openAccount, settleFinal } from "@/lib/sandbox/actions";
+import { parseLostWebhooksFund, parseSettlementOffset } from "@/lib/sandbox/form";
+import { getOpenHolds } from "@/lib/sandbox/options";
 import {
+  OPS_ACTOR,
   auditActions,
   deliveryOutcomes,
   eventStatus,
@@ -18,6 +27,7 @@ import {
   seedOpsProfile,
 } from "./helpers/fake-faults";
 import { type TestEnv, balancesOf, deliver, expectBalances, journalsOf, useTestEnv } from "./helpers/env";
+import { type SandboxEnv, useSandboxEnv } from "./helpers/fake-sandbox";
 
 async function funded(e: TestEnv, amount = 50000) {
   await deliver(e, e.increase.fund(amount).events);
@@ -224,5 +234,109 @@ describe("settlement offset", () => {
     expect(await journalByKey(e, `txn:${settle.transactionId}`)).toMatchObject({ postedCents: -6500, faultInjected: false });
     const b = await balancesOf(e);
     expect(b.ledger).toBe(43500);
+  });
+});
+
+describe("drawer fault actions (ops)", () => {
+  const sandboxEnv = useSandboxEnv();
+
+  async function opsDeps(e: SandboxEnv) {
+    await e.db.db
+      .insert(profiles)
+      .values({ id: OPS_ACTOR.userId, email: OPS_ACTOR.email, displayName: OPS_ACTOR.displayName, role: "ops" });
+    const deps = { ...e.deps, actor: OPS_ACTOR };
+    expect(await openAccount(deps, { name: "Corgi Coffee Co" })).toMatchObject({ ok: true });
+    expect(await fund(deps, { amountCents: 50000, sender: "Acme Payroll", availableInMinutes: null })).toMatchObject({ ok: true });
+    return deps;
+  }
+
+  async function ours(e: SandboxEnv) {
+    const account = await getCurrentAccount(e.db.db);
+    const b = await getBalances(e.db.db, account!.id);
+    return { ledger: b.ledgerCents, available: b.availableCents, holds: b.holdsCents };
+  }
+
+  it("fund with its webhooks lost: Increase has +$200, our ledger doesn't, and the drop is recorded", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+
+    const result = await fundWithLostWebhooks(deps, LOST_WEBHOOKS_FUNDING);
+    expect(result).toMatchObject({ ok: true, action: "fault_lost_webhooks" });
+    expect(result.message).toBe("+$200.00 is at Increase but not in our ledger. Run reconciliation, then Re-sync from the discrepancy.");
+    const transferId = result.responseIds?.inbound_ach_transfer_id as string;
+    expect(await getFaultState(e.db.db)).toEqual({ dropNext: null, droppedUnits: [transferId], settlementOffsetCents: null });
+    expect(await ours(e)).toMatchObject({ ledger: 50000, available: 50000 });
+    const account = await getCurrentAccount(e.db.db);
+    expect(e.increase.balanceOf(account!.increaseAccountId)).toEqual({ current_balance: 70000, available_balance: 70000 });
+    const dropped = await e.db.db.select().from(webhookDeliveries).where(eq(webhookDeliveries.outcome, "dropped_by_demo"));
+    expect(dropped.length).toBeGreaterThan(0);
+    // The sync stopped at the drop; it didn't wait for balances that won't match.
+    expect(result.sync?.polls).toBe(1);
+
+    // Re-sync heals it.
+    await resyncObject(e.deps, { objectType: "inbound_ach_transfer", externalId: transferId });
+    expect(await ours(e)).toMatchObject({ ledger: 70000, available: 70000 });
+  });
+
+  it("disarms when the credit fails, so the drop can't catch a later one", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+    e.increase.failNext.add("inboundACHTransfers");
+    const result = await fundWithLostWebhooks(deps, LOST_WEBHOOKS_FUNDING);
+    expect(result).toMatchObject({ ok: false, action: "fault_lost_webhooks" });
+    expect(result.message).toMatch(/The fault was disarmed/);
+    expect((await getFaultState(e.db.db)).dropNext).toBeNull();
+    // A later credit applies normally.
+    expect(await fund(deps, { amountCents: 1000, sender: "Acme Payroll", availableInMinutes: null })).toMatchObject({ ok: true });
+    expect(await ours(e)).toMatchObject({ ledger: 51000 });
+  });
+
+  it("final settle with the offset armed: posts $9 off, releases the rest, and says so without waiting on the bank", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+    expect(await armOffset(deps, { cents: 900 })).toMatchObject({ ok: true, message: expect.stringMatching(/Authorize and Settle/) });
+    await authorize(deps, { amountCents: 8000, merchant: "Blue Bottle Coffee" });
+    const account = await getCurrentAccount(e.db.db);
+    const [hold] = await getOpenHolds(e.db.db, account!.id);
+
+    const settled = await settleFinal(deps, { pendingTransactionId: hold.pendingTransactionId, amountCents: 6500 });
+    expect(settled).toMatchObject({ ok: true, action: "card_settlement", sync: { matchesBank: null, polls: 1 } });
+    expect(settled.message).toMatch(/\$15\.00 hold was released/);
+    expect(settled.message).toMatch(/Fault injected: our ledger is \$9\.00 off Increase until an ops adjustment\./);
+    expect(await ours(e)).toMatchObject({ ledger: 44400, available: 44400, holds: 0 });
+    expect(e.increase.balanceOf(account!.increaseAccountId)).toEqual({ current_balance: 43500, available_balance: 43500 });
+    expect((await getFaultState(e.db.db)).settlementOffsetCents).toBeNull();
+
+    // With nothing armed, the next settle is the usual one.
+    await authorize(deps, { amountCents: 1000, merchant: "Blue Bottle Coffee" });
+    const [next] = await getOpenHolds(e.db.db, account!.id);
+    const normal = await settleFinal(deps, { pendingTransactionId: next.pendingTransactionId, amountCents: 1000 });
+    expect(normal.message).not.toMatch(/Fault injected/);
+    expect(normal.sync?.matchesBank).toBe(false); // still $9 off from the first one
+  });
+
+  it("disarm clears the armed flags and writes an audit row", async () => {
+    const e = sandboxEnv();
+    const deps = await opsDeps(e);
+    await armOffset(deps, { cents: 900 });
+    expect(await disarm(deps)).toMatchObject({ ok: true, message: "Disarmed. Nothing is armed." });
+    expect(await getFaultState(e.db.db)).toEqual({ dropNext: null, droppedUnits: [], settlementOffsetCents: null });
+    const actions = (await e.db.db.select({ action: auditLog.action }).from(auditLog)).map((r) => r.action);
+    expect(actions.filter((a) => a.startsWith("ops.fault."))).toEqual(["ops.fault.arm_offset", "ops.fault.disarm"]);
+  });
+
+  it("parses the fault forms as text into cents", () => {
+    const form = (fields: Record<string, string>) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(fields)) f.set(k, v);
+      return f;
+    };
+    expect(parseSettlementOffset(form({ amount: "9.00" }))).toEqual({ ok: true, value: { cents: 900 } });
+    expect(parseSettlementOffset(form({ amount: "abc" }))).toMatchObject({ ok: false });
+    expect(parseSettlementOffset(form({ amount: "1000.01" }))).toMatchObject({ ok: false });
+    expect(parseLostWebhooksFund(form({ amount: "200.00", sender: "LOST WEBHOOK CO" }))).toEqual({
+      ok: true,
+      value: { amountCents: 20000, sender: "LOST WEBHOOK CO" },
+    });
   });
 });

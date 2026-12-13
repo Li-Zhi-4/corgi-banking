@@ -122,3 +122,18 @@ export function parseSendPayment(
   }
   return { ok: true, value: { idempotencyKey, amountCents, externalAccountId, memo } };
 }
+
+/** The ops-only "Fund $X with its webhooks lost" fault form. */
+export function parseLostWebhooksFund(form: FormData): Parsed<{ amountCents: number; sender: string }> {
+  const parsed = parseFund(form);
+  if (!parsed.ok) return parsed;
+  return { ok: true, value: { amountCents: parsed.value.amountCents, sender: parsed.value.sender } };
+}
+
+/** The ops-only "Post the next card settlement off by $X" fault form. */
+export function parseSettlementOffset(form: FormData): Parsed<{ cents: number }> {
+  const cents = amount(form);
+  if (!cents) return { ok: false, message: "Enter the offset in dollars, like 9 or 9.00." };
+  if (cents > 100_000) return { ok: false, message: "Keep the offset to $1,000.00 or less." };
+  return { ok: true, value: { cents } };
+}

@@ -24,6 +24,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { centsToInputValue, formatCents } from "@/lib/money";
 import { ACH_RETURN_REASONS } from "@/lib/sandbox/ach-reasons";
 import type { DrawerOptions, OpenHold, OutboundPaymentOption, ReplayableEvent } from "@/lib/sandbox/options";
+import { FaultSection } from "./fault-section";
 import { ActionForm, LatestResultProvider, SelectField, TextField } from "./form-parts";
 import { SyncButton } from "./sync-button";
 
@@ -73,7 +74,12 @@ export function SandboxDrawer({
                 <Separator />
                 <IdempotencySection events={options.events} />
                 <Separator />
-                {role === "ops" && null /* P4: the ops-only "Fault injection" section goes here, followed by a <Separator />. */}
+                {role === "ops" ? (
+                  <>
+                    <FaultSection />
+                    <Separator />
+                  </>
+                ) : null}
                 <Section title="Sync from Increase" note="Pulls any events we haven't seen. Webhooks don't reach a local server.">
                   <SyncButton />
                 </Section>
