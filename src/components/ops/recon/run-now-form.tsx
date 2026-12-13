@@ -2,6 +2,7 @@
 
 import { useActionState, useId } from "react";
 import { runReconciliationAction } from "@/app/actions/recon";
+import { PRIMARY_ACTION } from "@/components/ops/page-header";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -16,7 +17,7 @@ export function RunNowForm() {
       <fieldset className="grid gap-2 text-sm" disabled={pending}>
         <legend className="mb-1 font-medium">Cutoff</legend>
         <label className="flex items-start gap-2">
-          <input type="radio" name="cutoff" value="default" defaultChecked className="mt-1" aria-describedby={`${name}-default`} />
+          <input type="radio" name="cutoff" value="default" defaultChecked className="mt-1 accent-[#cc4a00]" aria-describedby={`${name}-default`} />
           <span>
             Now − 2 min <span className="text-muted-foreground">(default)</span>
             <span id={`${name}-default`} className="block text-xs text-muted-foreground">
@@ -25,7 +26,7 @@ export function RunNowForm() {
           </span>
         </label>
         <label className="flex items-start gap-2">
-          <input type="radio" name="cutoff" value="now" className="mt-1" aria-describedby={`${name}-now`} />
+          <input type="radio" name="cutoff" value="now" className="mt-1 accent-[#cc4a00]" aria-describedby={`${name}-now`} />
           <span>
             Cutoff: now (demo)
             <span id={`${name}-now`} className="block text-xs text-muted-foreground">
@@ -35,7 +36,7 @@ export function RunNowForm() {
         </label>
       </fieldset>
       <div className="flex items-center gap-3">
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" disabled={pending} className={PRIMARY_ACTION}>
           {pending ? "Running…" : "Run now"}
         </Button>
         {state && !state.ok ? (

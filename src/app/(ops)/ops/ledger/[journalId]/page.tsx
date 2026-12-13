@@ -1,15 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AdjustmentStatusBadge } from "@/components/ops/cases/badges";
+import { StatusBadge } from "@/components/ops/events/badges";
 import { JournalBadges } from "@/components/ops/ledger/journal-badges";
 import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
 import { JsonView } from "@/components/ops/json-view";
 import { PageHeader } from "@/components/ops/page-header";
+import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Card, CardContent } from "@/components/ops/card";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { type JournalLink, getJournal } from "@/lib/ops/ledger";
 import { loadOps } from "@/lib/ops/load";
 
@@ -42,70 +44,71 @@ export default async function JournalPage({ params }: PageProps<"/ops/ledger/[jo
 
   return (
     <>
-      <div className="grid gap-2">
-        <Link href="/ops/ledger" className="text-sm text-muted-foreground underline underline-offset-2">
-          ← Ledger
-        </Link>
-        <PageHeader
-          title={`Journal #${j.id}: ${j.kind}`}
-          description={
-            <>
-              {j.description ?? "No description"} · {j.businessAccountName} <JournalBadges badges={j.badges} />
-            </>
-          }
-        />
-      </div>
+      <PageHeader
+        back={
+          <Link href="/ops/ledger" className="underline underline-offset-2">
+            ← Ledger
+          </Link>
+        }
+        title={`Journal #${j.id}: ${j.kind}`}
+        description={
+          <>
+            {j.description ?? "No description"} · {j.businessAccountName} <JournalBadges badges={j.badges} />
+          </>
+        }
+      />
 
-      <Card>
-        <CardContent>
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
-            <dt className="text-muted-foreground">Customer amount</dt>
-            <dd>
-              <Money cents={j.customerCents} signed /> <span className="text-xs text-muted-foreground">(Σ posted and hold lines)</span>
-            </dd>
-            <dt className="text-muted-foreground">Source</dt>
-            <dd>{j.source}</dd>
-            <dt className="text-muted-foreground">Idempotency key</dt>
-            <dd>
-              <IdText id={j.idempotencyKey} />
-            </dd>
-            <dt className="text-muted-foreground">effective_at (Increase)</dt>
-            <dd>
-              <LocalTime iso={j.effectiveAt} withSeconds />
-            </dd>
-            <dt className="text-muted-foreground">recorded_at (ours)</dt>
-            <dd>
-              <LocalTime iso={j.recordedAt} withSeconds />
-            </dd>
-            <dt className="text-muted-foreground">External object</dt>
-            <dd>{j.externalObjectId ? <>{j.externalObjectType} <IdText id={j.externalObjectId} /></> : "—"}</dd>
-            <dt className="text-muted-foreground">Triggering event</dt>
-            <dd>
-              {detail.event ? (
+      <Section>
+        <Card>
+          <CardContent>
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+              <dt className="text-muted-foreground">Customer amount</dt>
+              <dd>
+                <Money cents={j.customerCents} signed /> <span className="text-xs text-muted-foreground">(Σ posted and hold lines)</span>
+              </dd>
+              <dt className="text-muted-foreground">Source</dt>
+              <dd>{j.source}</dd>
+              <dt className="text-muted-foreground">Idempotency key</dt>
+              <dd>
+                <IdText id={j.idempotencyKey} />
+              </dd>
+              <dt className="text-muted-foreground">effective_at (Increase)</dt>
+              <dd>
+                <LocalTime iso={j.effectiveAt} withSeconds />
+              </dd>
+              <dt className="text-muted-foreground">recorded_at (ours)</dt>
+              <dd>
+                <LocalTime iso={j.recordedAt} withSeconds />
+              </dd>
+              <dt className="text-muted-foreground">External object</dt>
+              <dd>{j.externalObjectId ? <>{j.externalObjectType} <IdText id={j.externalObjectId} /></> : "—"}</dd>
+              <dt className="text-muted-foreground">Triggering event</dt>
+              <dd>
+                {detail.event ? (
+                  <>
+                    <IdText id={detail.event.increaseEventId} href={`/ops/events/${detail.event.increaseEventId}`} />{" "}
+                    <span className="text-muted-foreground">
+                      {detail.event.category} · <StatusBadge status={detail.event.status} />
+                    </span>
+                  </>
+                ) : j.increaseEventId ? (
+                  <IdText id={j.increaseEventId} href={`/ops/events/${j.increaseEventId}`} />
+                ) : (
+                  <span className="text-muted-foreground">None ({j.source})</span>
+                )}
+              </dd>
+              {j.linkMethod ? (
                 <>
-                  <IdText id={detail.event.increaseEventId} href={`/ops/events/${detail.event.increaseEventId}`} />{" "}
-                  <span className="text-muted-foreground">
-                    {detail.event.category} · <Badge variant="outline">{detail.event.status}</Badge>
-                  </span>
+                  <dt className="text-muted-foreground">Link method</dt>
+                  <dd>{j.linkMethod}</dd>
                 </>
-              ) : j.increaseEventId ? (
-                <IdText id={j.increaseEventId} href={`/ops/events/${j.increaseEventId}`} />
-              ) : (
-                <span className="text-muted-foreground">None ({j.source})</span>
-              )}
-            </dd>
-            {j.linkMethod ? (
-              <>
-                <dt className="text-muted-foreground">Link method</dt>
-                <dd>{j.linkMethod}</dd>
-              </>
-            ) : null}
-          </dl>
-        </CardContent>
-      </Card>
+              ) : null}
+            </dl>
+          </CardContent>
+        </Card>
+      </Section>
 
-      <section className="grid gap-2">
-        <h2 className="text-base font-medium">Lines</h2>
+      <Section title="Lines">
         <Table>
           <TableHeader>
             <TableRow>
@@ -141,10 +144,9 @@ export default async function JournalPage({ params }: PageProps<"/ops/ledger/[jo
             </TableRow>
           </TableFooter>
         </Table>
-      </section>
+      </Section>
 
-      <section className="grid gap-2">
-        <h2 className="text-base font-medium">Links</h2>
+      <Section title="Links">
         <ul className="grid gap-1 text-sm">
           <li>
             <span className="text-muted-foreground">related_journal_id → </span>
@@ -158,7 +160,7 @@ export default async function JournalPage({ params }: PageProps<"/ops/ledger/[jo
             <span className="text-muted-foreground">adjustment → </span>
             {detail.adjustment ? (
               <>
-                <IdText id={detail.adjustment.id} /> <Badge variant="outline">{detail.adjustment.status}</Badge>{" "}
+                <IdText id={detail.adjustment.id} /> <AdjustmentStatusBadge status={detail.adjustment.status} />{" "}
                 {detail.adjustment.reason}
               </>
             ) : j.adjustmentId ? (
@@ -180,10 +182,9 @@ export default async function JournalPage({ params }: PageProps<"/ops/ledger/[jo
             ))}
           </ul>
         )}
-      </section>
+      </Section>
 
-      <section className="grid gap-2">
-        <h2 className="text-base font-medium">Mirrored Increase object</h2>
+      <Section title="Mirrored Increase object">
         {detail.externalObject ? (
           <>
             <p className="text-sm text-muted-foreground">
@@ -196,7 +197,7 @@ export default async function JournalPage({ params }: PageProps<"/ops/ledger/[jo
         ) : (
           <EmptyState title="No mirrored object" hint={j.externalObjectId ? "We have no mirror row for this ID." : "This journal has no external object."} />
         )}
-      </section>
+      </Section>
     </>
   );
 }

@@ -5,27 +5,16 @@ import { EventActions } from "@/components/ops/events/event-actions";
 import { IdText } from "@/components/ops/id-text";
 import { JsonView } from "@/components/ops/json-view";
 import { PageHeader } from "@/components/ops/page-header";
+import { SimulatedPill } from "@/components/ops/pill";
+import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { getEventDetail } from "@/lib/ops/events";
 import { loadOps } from "@/lib/ops/load";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
-  return (
-    <section className="grid gap-3">
-      <div className="grid gap-1">
-        <h2 className="text-base font-semibold">{title}</h2>
-        {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 /** One event: the deliveries first (the evidence), then what we fetched, the journals, and the raw body. */
 export default async function EventPage({ params }: PageProps<"/ops/events/[eventId]">) {
@@ -37,7 +26,9 @@ export default async function EventPage({ params }: PageProps<"/ops/events/[even
     return (
       <>
         <PageHeader title="Event" description={<IdText id={eventId} />} />
-        <EmptyState title="We have no event with this ID." hint={<Link href="/ops/events" className="underline">Back to events</Link>} />
+        <Section>
+          <EmptyState title="We have no event with this ID." hint={<Link href="/ops/events" className="underline">Back to events</Link>} />
+        </Section>
       </>
     );
   }
@@ -56,46 +47,48 @@ export default async function EventPage({ params }: PageProps<"/ops/events/[even
         actions={<EventActions eventId={event.eventId} canRetry={event.status === "failed"} />}
       />
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
-        <dt className="text-muted-foreground">Status</dt>
-        <dd className="flex items-center gap-2">
-          <StatusBadge status={event.status} />
-          {forged ? <Badge variant="outline" className="border-dashed">forged (simulated)</Badge> : null}
-        </dd>
-        <dt className="text-muted-foreground">Account</dt>
-        <dd>{event.businessAccountName ?? "—"}</dd>
-        <dt className="text-muted-foreground">Associated object</dt>
-        <dd>
-          {event.associatedObjectId ? (
+      <Section>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
+          <dt className="text-muted-foreground">Status</dt>
+          <dd className="flex items-center gap-2">
+            <StatusBadge status={event.status} />
+            {forged ? <SimulatedPill label="forged (simulated)" /> : null}
+          </dd>
+          <dt className="text-muted-foreground">Account</dt>
+          <dd>{event.businessAccountName ?? "—"}</dd>
+          <dt className="text-muted-foreground">Associated object</dt>
+          <dd>
+            {event.associatedObjectId ? (
+              <>
+                <span className="text-xs text-muted-foreground">{event.associatedObjectType} </span>
+                <IdText id={event.associatedObjectId} href={`/ops/events?objectId=${encodeURIComponent(event.associatedObjectId)}`} />
+              </>
+            ) : (
+              "—"
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Event time (Increase)</dt>
+          <dd><LocalTime iso={event.eventCreatedAt} withSeconds /></dd>
+          <dt className="text-muted-foreground">First received</dt>
+          <dd><LocalTime iso={event.firstReceivedAt} withSeconds /></dd>
+          <dt className="text-muted-foreground">Applied</dt>
+          <dd><LocalTime iso={event.appliedAt} withSeconds /></dd>
+          <dt className="text-muted-foreground">Processing attempts</dt>
+          <dd className="tabular-nums">{event.attempts}</dd>
+          {event.skipReason ? (
             <>
-              <span className="text-xs text-muted-foreground">{event.associatedObjectType} </span>
-              <IdText id={event.associatedObjectId} href={`/ops/events?objectId=${encodeURIComponent(event.associatedObjectId)}`} />
+              <dt className="text-muted-foreground">Skipped because</dt>
+              <dd>{event.skipReason}</dd>
             </>
-          ) : (
-            "—"
-          )}
-        </dd>
-        <dt className="text-muted-foreground">Event time (Increase)</dt>
-        <dd><LocalTime iso={event.eventCreatedAt} withSeconds /></dd>
-        <dt className="text-muted-foreground">First received</dt>
-        <dd><LocalTime iso={event.firstReceivedAt} withSeconds /></dd>
-        <dt className="text-muted-foreground">Applied</dt>
-        <dd><LocalTime iso={event.appliedAt} withSeconds /></dd>
-        <dt className="text-muted-foreground">Processing attempts</dt>
-        <dd className="tabular-nums">{event.attempts}</dd>
-        {event.skipReason ? (
-          <>
-            <dt className="text-muted-foreground">Skipped because</dt>
-            <dd>{event.skipReason}</dd>
-          </>
-        ) : null}
-        {event.lastError ? (
-          <>
-            <dt className="text-muted-foreground">Last error</dt>
-            <dd className="text-destructive sm:col-span-3">{event.lastError}</dd>
-          </>
-        ) : null}
-      </dl>
+          ) : null}
+          {event.lastError ? (
+            <>
+              <dt className="text-muted-foreground">Last error</dt>
+              <dd className="text-destructive sm:col-span-3">{event.lastError}</dd>
+            </>
+          ) : null}
+        </dl>
+      </Section>
 
       <Section title="Deliveries" description="Every time this event ID reached us, oldest first. A duplicate is logged here and changes nothing.">
         <Table>

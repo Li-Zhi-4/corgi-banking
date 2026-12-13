@@ -4,9 +4,9 @@
  */
 export function JsonView({ value, collapsed = false }: { value: unknown; collapsed?: boolean }) {
   return (
-    <details open={!collapsed} className="rounded-lg border bg-muted/40 text-xs">
+    <details open={!collapsed} className="rounded-xl border border-[#eceff2] bg-[#f7f8f9] text-xs">
       <summary className="cursor-pointer px-3 py-2 font-medium text-muted-foreground select-none">JSON</summary>
-      <pre className="max-h-96 overflow-auto border-t px-3 py-2 font-mono leading-relaxed">{toJson(value)}</pre>
+      <pre className="max-h-96 overflow-auto border-t border-[#eceff2] px-3 py-2 font-mono leading-relaxed">{toJson(value)}</pre>
     </details>
   );
 }

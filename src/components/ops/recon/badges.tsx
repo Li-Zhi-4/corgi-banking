@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge";
+import { StatusPill, type StatusTone } from "@/components/ops/pill";
 import type { ReconResult } from "@/lib/recon/types";
 
 export const RESULT_LABELS: Record<ReconResult, string> = {
@@ -10,33 +10,34 @@ export const RESULT_LABELS: Record<ReconResult, string> = {
   timing: "Timing",
 };
 
-const RESULT_VARIANTS: Record<ReconResult, "default" | "secondary" | "outline" | "destructive"> = {
-  matched: "outline",
-  timing: "secondary",
-  missing_in_ledger: "destructive",
-  missing_at_bank: "destructive",
-  amount_mismatch: "destructive",
-  status_mismatch: "destructive",
+// Matched is done; timing is still settling (progress); every real difference is red.
+const RESULT_TONES: Record<ReconResult, StatusTone> = {
+  matched: "done",
+  timing: "progress",
+  missing_in_ledger: "failed",
+  missing_at_bank: "failed",
+  amount_mismatch: "failed",
+  status_mismatch: "failed",
 };
 
 export function ResultBadge({ result }: { result: ReconResult }) {
-  return <Badge variant={RESULT_VARIANTS[result]}>{RESULT_LABELS[result]}</Badge>;
+  return <StatusPill label={RESULT_LABELS[result]} tone={RESULT_TONES[result]} />;
 }
 
 export function RunStatusBadge({ status }: { status: string }) {
-  const variant = status === "completed" ? "outline" : status === "failed" ? "destructive" : "secondary";
-  return <Badge variant={variant}>{status}</Badge>;
+  const tone: StatusTone = status === "completed" ? "done" : status === "failed" ? "failed" : "progress";
+  return <StatusPill label={status} tone={tone} />;
 }
 
 /** ✓ or ✗ for one balance check. */
 export function CheckMark({ ok }: { ok: boolean | null }) {
   if (ok === null) return <span className="text-muted-foreground">—</span>;
   return ok ? (
-    <span className="text-green-700 dark:text-green-400" aria-label="matches">
+    <span className="font-medium text-[#005f46]" aria-label="matches">
       ✓
     </span>
   ) : (
-    <span className="text-destructive" aria-label="differs">
+    <span className="font-medium text-[#b91c1c]" aria-label="differs">
       ✗
     </span>
   );

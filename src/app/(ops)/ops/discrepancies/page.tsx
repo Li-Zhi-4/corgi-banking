@@ -3,10 +3,11 @@ import { CaseStatusBadge, ResolutionBadge, TypeBadge, typeLabel } from "@/compon
 import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
 import { PageHeader } from "@/components/ops/page-header";
+import { StatusPill } from "@/components/ops/pill";
+import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
 import { type StatusFilter, isUuid, listDiscrepancies, parseStatusFilter, parseTypeFilter } from "@/lib/recon/cases";
 import { DISCREPANCY_TYPES } from "@/lib/recon/types";
@@ -53,7 +54,7 @@ export default async function DiscrepanciesPage({ searchParams }: PageProps<"/op
   };
 
   return (
-    <section className="grid gap-6">
+    <>
       <PageHeader
         title="Discrepancies"
         description="Differences reconciliation found between our ledger and Increase. Open one to compare both sides and resolve it."
@@ -64,99 +65,101 @@ export default async function DiscrepanciesPage({ searchParams }: PageProps<"/op
         }
       />
 
-      <nav className="flex flex-wrap gap-1 border-b pb-2 text-sm" aria-label="Status">
-        {TABS.map((tab) => (
-          <Link
-            key={tab.value}
-            href={href({ status: tab.value })}
-            aria-current={status === tab.value ? "page" : undefined}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground",
-              status === tab.value && "bg-muted font-medium text-foreground",
-            )}
-          >
-            {tab.label} <span className="tabular-nums">({tabCount(tab.value)})</span>
-          </Link>
-        ))}
-      </nav>
+      <Section className="gap-4">
+        <nav className="flex flex-wrap gap-1 border-b border-[#eceff2] pb-2 text-sm" aria-label="Status">
+          {TABS.map((tab) => (
+            <Link
+              key={tab.value}
+              href={href({ status: tab.value })}
+              aria-current={status === tab.value ? "page" : undefined}
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-[#f2f3f5] hover:text-foreground",
+                status === tab.value && "bg-[#f2f3f5] font-medium text-foreground",
+              )}
+            >
+              {tab.label} <span className="tabular-nums">({tabCount(tab.value)})</span>
+            </Link>
+          ))}
+        </nav>
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted-foreground">Type:</span>
-        <Link href={href({ type: null })} className={cn("rounded-md px-2 py-1 hover:bg-muted", !type && "bg-muted font-medium")}>
-          Any
-        </Link>
-        {DISCREPANCY_TYPES.map((t) => (
-          <Link key={t} href={href({ type: t })} className={cn("rounded-md px-2 py-1 hover:bg-muted", type === t && "bg-muted font-medium")}>
-            {typeLabel(t)}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Type:</span>
+          <Link href={href({ type: null })} className={cn("rounded-lg px-2 py-1 hover:bg-[#f2f3f5]", !type && "bg-[#f2f3f5] font-medium")}>
+            Any
           </Link>
-        ))}
-      </div>
+          {DISCREPANCY_TYPES.map((t) => (
+            <Link key={t} href={href({ type: t })} className={cn("rounded-lg px-2 py-1 hover:bg-[#f2f3f5]", type === t && "bg-[#f2f3f5] font-medium")}>
+              {typeLabel(t)}
+            </Link>
+          ))}
+        </div>
 
-      {rows.length === 0 ? (
-        <EmptyState
-          title="No discrepancies here"
-          hint={
-            status === "active"
-              ? "Nothing is open. Run reconciliation to compare our ledger with Increase."
-              : "Try another status or type, or run reconciliation."
-          }
-        />
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Opened</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Object</TableHead>
-              <TableHead className="text-right">Ours</TableHead>
-              <TableHead className="text-right">Bank</TableHead>
-              <TableHead className="text-right">Difference</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Assignee</TableHead>
-              <TableHead>Last seen run</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell>
-                  <Link href={`/ops/discrepancies/${row.id}`} className="underline underline-offset-2">
-                    <LocalTime iso={row.openedAt} />
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  <TypeBadge type={row.type} />
-                </TableCell>
-                <TableCell className="max-w-64">
-                  {row.externalId ? <IdText id={row.externalId} href={`/ops/discrepancies/${row.id}`} /> : "—"}
-                  {row.objectType ? <div className="text-xs text-muted-foreground">{row.objectType.replace("_", " ")}</div> : null}
-                </TableCell>
-                <TableCell className="text-right">{row.oursCents === null ? "—" : <Money cents={row.oursCents} />}</TableCell>
-                <TableCell className="text-right">{row.bankCents === null ? "—" : <Money cents={row.bankCents} />}</TableCell>
-                <TableCell className="text-right">{row.differenceCents === null ? "—" : <Money cents={row.differenceCents} signed />}</TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    <CaseStatusBadge status={row.status} />
-                    <ResolutionBadge resolution={row.resolution} />
-                    {row.hasProposedAdjustment ? <Badge variant="outline">adjustment proposed</Badge> : null}
-                  </div>
-                </TableCell>
-                <TableCell className="text-sm">{row.assigneeEmail ?? <span className="text-muted-foreground">—</span>}</TableCell>
-                <TableCell>
-                  {row.lastSeenRunId ? (
-                    <Link href={`/ops/reconciliation/${row.lastSeenRunId}`} className="underline underline-offset-2">
-                      #{row.lastSeenRunId}
-                    </Link>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
+        {rows.length === 0 ? (
+          <EmptyState
+            title="No discrepancies here"
+            hint={
+              status === "active"
+                ? "Nothing is open. Run reconciliation to compare our ledger with Increase."
+                : "Try another status or type, or run reconciliation."
+            }
+          />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Opened</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Object</TableHead>
+                <TableHead className="text-right">Ours</TableHead>
+                <TableHead className="text-right">Bank</TableHead>
+                <TableHead className="text-right">Difference</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Assignee</TableHead>
+                <TableHead>Last seen run</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      <p className="text-xs text-muted-foreground">Difference is bank − ours, from the latest reconciliation run that saw the case.</p>
-    </section>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={row.id}>
+                  <TableCell>
+                    <Link href={`/ops/discrepancies/${row.id}`} className="underline underline-offset-2">
+                      <LocalTime iso={row.openedAt} />
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    <TypeBadge type={row.type} />
+                  </TableCell>
+                  <TableCell className="max-w-64">
+                    {row.externalId ? <IdText id={row.externalId} href={`/ops/discrepancies/${row.id}`} /> : "—"}
+                    {row.objectType ? <div className="text-xs text-muted-foreground">{row.objectType.replace("_", " ")}</div> : null}
+                  </TableCell>
+                  <TableCell className="text-right">{row.oursCents === null ? "—" : <Money cents={row.oursCents} />}</TableCell>
+                  <TableCell className="text-right">{row.bankCents === null ? "—" : <Money cents={row.bankCents} />}</TableCell>
+                  <TableCell className="text-right">{row.differenceCents === null ? "—" : <Money cents={row.differenceCents} signed />}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      <CaseStatusBadge status={row.status} />
+                      <ResolutionBadge resolution={row.resolution} />
+                      {row.hasProposedAdjustment ? <StatusPill label="adjustment proposed" tone="progress" /> : null}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-sm">{row.assigneeEmail ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell>
+                    {row.lastSeenRunId ? (
+                      <Link href={`/ops/reconciliation/${row.lastSeenRunId}`} className="underline underline-offset-2">
+                        #{row.lastSeenRunId}
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        <p className="text-xs text-muted-foreground">Difference is bank − ours, from the latest reconciliation run that saw the case.</p>
+      </Section>
+    </>
   );
 }

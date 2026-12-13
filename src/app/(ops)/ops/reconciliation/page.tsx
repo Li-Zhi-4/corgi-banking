@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { EmptyState } from "@/components/ops/empty-state";
 import { PageHeader } from "@/components/ops/page-header";
+import { Section } from "@/components/ops/section";
 import { CheckMark, RunStatusBadge } from "@/components/ops/recon/badges";
 import { RunNowForm } from "@/components/ops/recon/run-now-form";
 import { LocalTime } from "@/components/owner/local-time";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ops/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
 import { listRuns } from "@/lib/recon/runs";
 
@@ -26,30 +27,33 @@ export default async function ReconciliationPage() {
   const runs = account ? await listRuns(db, account.id) : [];
 
   return (
-    <div className="grid gap-6">
+    <>
       <PageHeader
         title="Reconciliation"
         description="Compare our ledger with Increase for the active account: every Transaction and Pending Transaction, plus the balances."
       />
 
       {!account ? (
-        <EmptyState title="No active account" hint="Open one from Sandbox controls, then run reconciliation." />
+        <Section>
+          <EmptyState title="No active account" hint="Open one from Sandbox controls, then run reconciliation." />
+        </Section>
       ) : (
         <>
-          <Card>
-            <CardHeader>
-              <CardTitle>Run now</CardTitle>
-              <CardDescription>
-                {account.name} · reads Increase and our ledger; never posts to the ledger. Problems open discrepancy cases.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <RunNowForm />
-            </CardContent>
-          </Card>
+          <Section>
+            <Card>
+              <CardHeader>
+                <CardTitle>Run now</CardTitle>
+                <CardDescription>
+                  {account.name} · reads Increase and our ledger; never posts to the ledger. Problems open discrepancy cases.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <RunNowForm />
+              </CardContent>
+            </Card>
+          </Section>
 
-          <section className="grid gap-2">
-            <h2 className="text-sm font-medium">Runs</h2>
+          <Section title="Runs">
             {runs.length === 0 ? (
               <EmptyState title="No runs yet" hint="Run now to compare our ledger with Increase." />
             ) : (
@@ -104,9 +108,9 @@ export default async function ReconciliationPage() {
                 </TableBody>
               </Table>
             )}
-          </section>
+          </Section>
         </>
       )}
-    </div>
+    </>
   );
 }

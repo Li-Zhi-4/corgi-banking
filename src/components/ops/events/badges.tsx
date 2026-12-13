@@ -1,9 +1,9 @@
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { SimulatedPill, StatusPill, type StatusTone } from "@/components/ops/pill";
 
 /**
- * Plain badges for what happened to an event or a delivery. Colour only marks the ones ops acts on:
- * failures in red; everything else is neutral and reads by its label.
+ * Pills for what happened to an event or a delivery, in the owner's five tones: applied is done,
+ * failures are red, a duplicate or a skip moved no money (neutral), and anything the demo
+ * simulated gets the dashed "simulated" pill.
  */
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -15,29 +15,33 @@ const OUTCOME_LABEL: Record<string, string> = {
   dropped_by_demo: "dropped (simulated)",
 };
 
+const OUTCOME_TONE: Record<string, StatusTone> = {
+  applied: "done",
+  duplicate_ignored: "neutral",
+  skipped: "neutral",
+  failed: "failed",
+  invalid_signature: "failed",
+};
+
 export function OutcomeBadge({ outcome }: { outcome: string | null }) {
-  if (!outcome) return <Badge variant="outline">processing</Badge>;
-  const bad = outcome === "failed" || outcome === "invalid_signature";
-  return (
-    <Badge
-      variant={bad ? "destructive" : outcome === "applied" ? "secondary" : "outline"}
-      className={cn(outcome === "dropped_by_demo" && "border-dashed")}
-    >
-      {OUTCOME_LABEL[outcome] ?? outcome}
-    </Badge>
-  );
+  if (!outcome) return <StatusPill label="processing" tone="progress" />;
+  if (outcome === "dropped_by_demo") return <SimulatedPill label={OUTCOME_LABEL[outcome]} />;
+  return <StatusPill label={OUTCOME_LABEL[outcome] ?? outcome} tone={OUTCOME_TONE[outcome] ?? "neutral"} />;
 }
 
+const STATUS_TONE: Record<string, StatusTone> = {
+  received: "progress",
+  applied: "done",
+  failed: "failed",
+  skipped: "neutral",
+};
+
 export function StatusBadge({ status }: { status: string | null }) {
-  if (!status) return <Badge variant="outline">unknown</Badge>;
-  return <Badge variant={status === "failed" ? "destructive" : status === "applied" ? "secondary" : "outline"}>{status}</Badge>;
+  if (!status) return <StatusPill label="unknown" tone="neutral" />;
+  return <StatusPill label={status} tone={STATUS_TONE[status] ?? "neutral"} />;
 }
 
 /** A delivery we sent ourselves with a new event ID: the "inject duplicate" demo. */
 export function ForgedBadge() {
-  return (
-    <Badge variant="outline" className="border-dashed">
-      forged (simulated)
-    </Badge>
-  );
+  return <SimulatedPill label="forged (simulated)" />;
 }
