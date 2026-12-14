@@ -173,7 +173,7 @@ export default async function LedgerPage({ searchParams }: PageProps<"/ops/ledge
                 <TableRow>
                   <TableHead>Journal</TableHead>
                   <TableHead>What happened</TableHead>
-                  <TableHead>Customer</TableHead>
+                  {scope.customer ? null : <TableHead>Customer</TableHead>}
                   <TableHead className="text-right">Amount</TableHead>
                   <TableHead>When</TableHead>
                   <TableHead>
@@ -200,7 +200,7 @@ export default async function LedgerPage({ searchParams }: PageProps<"/ops/ledge
                       </div>
                       <div className="text-xs text-muted-foreground">{r.payee ?? r.description ?? "—"}</div>
                     </TableCell>
-                    <TableCell className="text-xs">{r.businessAccountName}</TableCell>
+                    {scope.customer ? null : <TableCell className="text-xs">{r.businessAccountName}</TableCell>}
                     <TableCell className="text-right">
                       <Money cents={r.customerCents} signed />
                     </TableCell>

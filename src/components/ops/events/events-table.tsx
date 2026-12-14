@@ -47,7 +47,7 @@ export function EventsTable({ rows, showCustomer = true }: { rows: readonly Even
                   >
                     {row.summary.title}
                   </Link>
-                  <DeliveryExceptions outcomes={row.outcomes} forged={row.forged} />
+                  <DeliveryExceptions outcomes={row.outcomes} forged={row.forged} redelivered={row.redelivered} />
                 </div>
                 <span className="text-xs text-muted-foreground">{row.summary.counterparty ?? "—"}</span>
                 {row.summary.note && row.summary.amountCents === null ? (

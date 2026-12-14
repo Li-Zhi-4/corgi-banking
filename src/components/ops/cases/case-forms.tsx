@@ -92,20 +92,37 @@ export function ProposeAdjustmentForm({
   suggestion: { direction: "reduce" | "increase"; amount: string } | null;
 }) {
   const [state, formAction, pending] = useCaseAction(proposeAdjustmentAction);
+  const [direction, setDirection] = useState<"reduce" | "increase">(suggestion?.direction ?? "reduce");
+  const [amount, setAmount] = useState(suggestion?.amount ?? "");
+  // Warn (don't block) when the correction isn't the gap the case found: the reviewer would only send it back.
+  const entered = Number(amount);
+  const offGap =
+    suggestion !== null && amount.trim() !== "" && Number.isFinite(entered) && (direction !== suggestion.direction || Math.round(entered * 100) !== Math.round(Number(suggestion.amount) * 100));
   return (
     <form action={formAction} className="grid gap-3">
       <input type="hidden" name="discrepancyId" value={discrepancyId} />
       <input type="hidden" name="ledgerAccountCode" value={ledgerAccountCode} />
       <div className="grid gap-1">
         <Label htmlFor="adj-direction">Direction</Label>
-        <select id="adj-direction" name="direction" defaultValue={suggestion?.direction ?? "reduce"} className={selectClass}>
+        <select
+          id="adj-direction"
+          name="direction"
+          value={direction}
+          onChange={(e) => setDirection(e.target.value as "reduce" | "increase")}
+          className={selectClass}
+        >
           <option value="reduce">Reduce the customer&apos;s balance</option>
           <option value="increase">Increase the customer&apos;s balance</option>
         </select>
       </div>
       <div className="grid gap-1">
         <Label htmlFor="adj-amount">Amount (USD)</Label>
-        <Input id="adj-amount" name="amount" inputMode="decimal" required placeholder="9.00" defaultValue={suggestion?.amount ?? ""} />
+        <Input id="adj-amount" name="amount" inputMode="decimal" required placeholder="9.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        {offGap ? (
+          <p className="text-xs text-[#b42318]">
+            The gap on this case is to {suggestion.direction} the balance by ${suggestion.amount}. This amount won&apos;t make our books match Increase.
+          </p>
+        ) : null}
       </div>
       <div className="grid gap-1">
         <span className="text-sm font-medium">Ledger account</span>
@@ -130,8 +147,9 @@ export function ProposeAdjustmentForm({
  * One decision on a proposed correction: Approve or Reject, and one note explaining why (required to
  * reject). Each choice goes to its own server action, which re-checks that the decider isn't the proposer.
  */
-export function DecideAdjustment({ adjustmentId }: { adjustmentId: string }) {
-  const [decision, setDecision] = useState<"approve" | "reject">("approve");
+export function DecideAdjustment({ adjustmentId, fixes = null }: { adjustmentId: string; fixes?: boolean | null }) {
+  // A correction that would leave our books off Increase gets no default: the reviewer has to choose.
+  const [decision, setDecision] = useState<"approve" | "reject" | null>(fixes === false ? null : "approve");
   const [state, formAction, pending] = useCaseAction(async (prev, form) =>
     form.get("decision") === "reject" ? rejectAdjustmentAction(prev, form) : approveAdjustmentAction(prev, form),
   );
@@ -180,8 +198,13 @@ export function DecideAdjustment({ adjustmentId }: { adjustmentId: string }) {
           placeholder={reject ? "What's wrong with this correction?" : "e.g. Checked Increase: it settled −$20.00."}
         />
       </div>
-      <Button type="submit" disabled={pending} variant={reject ? "outline" : "default"} className={cn("justify-self-start", !reject && PRIMARY_ACTION)}>
-        {pending ? (reject ? "Rejecting…" : "Approving…") : reject ? "Reject correction" : "Approve correction"}
+      <Button
+        type="submit"
+        disabled={pending || decision === null}
+        variant={reject || decision === null ? "outline" : "default"}
+        className={cn("justify-self-start", decision === "approve" && PRIMARY_ACTION)}
+      >
+        {decision === null ? "Choose Approve or Reject" : pending ? (reject ? "Rejecting…" : "Approving…") : reject ? "Reject correction" : "Approve correction"}
       </Button>
       <Result state={state} />
     </form>

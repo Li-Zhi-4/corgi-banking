@@ -120,7 +120,7 @@ export function ApprovalSheet({
               You proposed this, so a different ops person has to approve or reject it. That second look is the point.
             </p>
           ) : (
-            <DecideAdjustment adjustmentId={row.id} />
+            <DecideAdjustment key={row.id} adjustmentId={row.id} fixes={fixes} />
           )}
         </SheetSection>
       ) : null}

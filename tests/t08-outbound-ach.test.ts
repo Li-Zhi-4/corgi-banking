@@ -138,6 +138,32 @@ describe("T8: outbound ACH", () => {
     ]);
   });
 
+  it("Submit after Increase already submitted it by itself succeeds instead of showing a 409", async () => {
+    const e = env();
+    const payee = await ready(e);
+    const sent = await send(e, payee);
+    const row = await paymentRow(e, sent.paymentId);
+    e.increase.achSubmit(row.increaseAchTransferId!); // Increase submits on its own about a minute later
+
+    const result = await achNetwork(e.deps, { paymentId: sent.paymentId, step: "submit" });
+    expect(result).toMatchObject({ ok: true });
+    expect(result.message).toContain("already submitted");
+    expect(await paymentRow(e, sent.paymentId)).toMatchObject({ status: "pending", increaseStatus: "submitted" });
+    expect(await balances(e)).toEqual({ ledger: 50000, available: 38000 });
+  });
+
+  it("Settle on a transfer nobody submitted yet submits it first, then settles", async () => {
+    const e = env();
+    const payee = await ready(e);
+    const sent = await send(e, payee);
+
+    const result = await achNetwork(e.deps, { paymentId: sent.paymentId, step: "settle" });
+    expect(result).toMatchObject({ ok: true });
+    expect(result.message).toContain("Submitted and settled");
+    expect(await paymentRow(e, sent.paymentId)).toMatchObject({ status: "completed" });
+    expect(await balances(e)).toEqual({ ledger: 38000, available: 38000 });
+  });
+
   it("a return before settlement (R01) brings it back to 500/500: hold released, −X and +X at once", async () => {
     const e = env();
     const payee = await ready(e);

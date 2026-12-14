@@ -43,7 +43,11 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
   const items = filter ? allItems.filter((i) => i.result === filter) : allItems;
   const info = await describeReconItems(db, allItems.flatMap((i) => (i.externalId ? [i.externalId] : [])));
   const counts = new Map(RECON_RESULTS.map((r) => [r, allItems.filter((i) => i.result === r).length]));
-  const rerunAfter = new Date(run.startedAt.getTime() + IN_FLIGHT_SECONDS * 1000).toISOString();
+  // When a too-recent item can be judged: anything Increase had by the time this run started is
+  // inside the next run's cutoff once the same grace has passed. A "Right now" run (no grace) can
+  // only call an item too recent because its event is still being processed, so wait that window out.
+  const graceMs = run.startedAt.getTime() - run.cutoffAt.getTime();
+  const rerunAfter = new Date(run.startedAt.getTime() + (graceMs > 1000 ? graceMs : IN_FLIGHT_SECONDS * 1000)).toISOString();
   const customerName = (run.businessAccountId && scope.customers.find((c) => c.id === run.businessAccountId)?.name) ?? "Archived account";
 
   const problems = PROBLEMS.reduce((n, r) => n + (counts.get(r) ?? 0), 0);
@@ -54,6 +58,9 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
   const openProblems = allItems.filter((i) => PROBLEMS.includes(i.result) && i.discrepancyStatus !== "resolved").length;
   const resolvedSince = !allGood && run.cases > 0 && run.openCases === 0;
   const someResolved = !allGood && !resolvedSince && run.cases > run.openCases;
+  // No item differs, but some are too recent: the engine opens no balance case then (the items will
+  // explain the gap once they can be judged), so the balance gap is just those items.
+  const gapIsTiming = !allGood && problems === 0 && !balanceOk && timing > 0 && run.cases === 0;
 
   return (
     <>
@@ -110,7 +117,9 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
                     ? `${problems > 0 ? `${problems} item${problems === 1 ? "" : "s"} needed attention` : "A balance didn't match"} · all resolved since`
                     : problems > 0
                       ? `${openProblems || problems} item${(openProblems || problems) === 1 ? "" : "s"} ${(openProblems || problems) === 1 ? "needs" : "need"} attention${someResolved ? ` · ${run.cases - run.openCases} of ${run.cases} resolved since` : ""}`
-                      : "The items match, but a balance doesn't"}
+                      : gapIsTiming
+                        ? `The balance gap is the ${timing} too-recent item${timing === 1 ? "" : "s"}`
+                        : "The items match, but a balance doesn't"}
               </div>
               <div className="opacity-90">
                 {allGood
@@ -119,8 +128,14 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
                     ? "This run still shows what it found at its cutoff; every case it opened has since been closed. Run reconciliation again to confirm everything matches now."
                     : problems > 0
                     ? "Each one has opened a case in Discrepancies. Open it from the Result column."
-                    : "See the balance check below; it opens its own case in Discrepancies."}
-                {timing > 0 ? (
+                    : gapIsTiming
+                      ? `Increase has ${timing === 1 ? "something" : "things"} our books haven't caught up with yet, so the balances differ by ${timing === 1 ? "that item" : "those items"}. No case opens for this. Run again after `
+                      : "See the balance check below; it opened its own case in Discrepancies."}
+                {gapIsTiming ? (
+                  <>
+                    <LocalTime iso={rerunAfter} />: if it&apos;s still missing then, that run will flag it.
+                  </>
+                ) : timing > 0 ? (
                   <>
                     {" "}
                     {timing} too recent to judge: run again after <LocalTime iso={rerunAfter} />.

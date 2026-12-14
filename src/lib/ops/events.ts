@@ -164,6 +164,8 @@ export interface EventListRow {
   journalCount: number;
   businessAccountName: string | null;
   forged: boolean;
+  /** Sent to us again on purpose or by Increase (a replay, or two pushes), not just poller/webhook overlap. */
+  redelivered: boolean;
   lastError: string | null;
   /** What happened, in words, from our mirror of the object. */
   summary: EventSummary;
@@ -209,7 +211,7 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select e.increase_event_id, e.category, e.associated_object_type, e.associated_object_id,
            e.event_created_at, e.first_received_at, e.status, e.last_error,
-           d.delivery_count, d.outcomes, d.forged,
+           d.delivery_count, d.outcomes, d.forged, d.redelivered,
            (select count(*) from journal_entries j where j.increase_event_id = e.increase_event_id) as journal_count,
            (select b.name from business_accounts b where b.id = ${eventCustomerId}) as account_name,
            m.object_type as mirror_type, m.status as mirror_status, m.amount_cents as mirror_amount, m.payload as mirror_payload,
@@ -251,7 +253,10 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
       left join lateral (
         select count(*) as delivery_count,
                array_remove(array_agg(distinct d.outcome), null) as outcomes,
-               bool_or(d.source = 'demo_forged') as forged
+               bool_or(d.source = 'demo_forged') as forged,
+               -- A real re-delivery: an ops replay, or Increase pushing the same event twice. The poller
+               -- picking up an event the webhook already brought (or the reverse) is normal overlap.
+               (bool_or(d.source = 'ops_replay') or count(*) filter (where d.source = 'increase_push') > 1) as redelivered
           from webhook_deliveries d
          where d.increase_event_id = e.increase_event_id
       ) d on true
@@ -273,6 +278,7 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
       journalCount: toSafeInteger(r.journal_count ?? 0),
       businessAccountName: toNullableString(r.account_name),
       forged: r.forged === true,
+      redelivered: r.redelivered === true,
       lastError: toNullableString(r.last_error),
       summary: withJournals(
         String(r.category),

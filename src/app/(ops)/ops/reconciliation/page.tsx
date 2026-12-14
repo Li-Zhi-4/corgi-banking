@@ -100,6 +100,11 @@ export default async function ReconciliationPage() {
                             <RunStatusBadge status={run.status} />
                           ) : problems === 0 && balanceOk ? (
                             <StatusPill label="All match ✓" tone="done" />
+                          ) : problems === 0 && run.cases === 0 && s && s.timing > 0 ? (
+                            // Only too-recent items and the balance gap they cause: nothing to fix yet.
+                            <Link href={`/ops/reconciliation/${run.id}`} title="The balance gap is the too-recent items; no case opened">
+                              <StatusPill label="Too recent to judge" tone="neutral" />
+                            </Link>
                           ) : run.cases > 0 && run.openCases === 0 ? (
                             <Link href={`/ops/reconciliation/${run.id}`} title="What this run found has since been fixed">
                               <StatusPill label={`${problems || run.cases} found · resolved since`} tone="neutral" />

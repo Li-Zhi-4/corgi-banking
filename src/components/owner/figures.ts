@@ -4,17 +4,17 @@ import type { Figure } from "@/lib/ledger/breakdown";
 export const FIGURE_INFO: Record<Figure, { label: string; explanation: string; formula: string }> = {
   ledger: {
     label: "Ledger balance",
-    explanation: "Money that has posted to the account. It matches the bank's current balance.",
+    explanation: "Money that has posted to the account: settled card charges, deposits and transfers.",
     formula: "Ledger balance = the sum of posted lines (cust_posted).",
   },
   available: {
     label: "Available",
-    explanation: "What the business can spend now: the ledger balance minus card holds.",
+    explanation: "What the business can spend now: the ledger balance less the money on hold.",
     formula: "Available = ledger balance + holds (holds are negative), so the sum of posted and hold lines.",
   },
   holds: {
     label: "Holds",
-    explanation: "Card authorizations not settled yet. They reduce Available but not the ledger.",
+    explanation: "Money reserved for card purchases and outgoing transfers that haven't settled yet. It reduces Available but not the ledger.",
     formula: "Holds = the sum of hold lines (cust_holds). Always zero or negative.",
   },
   "pending-incoming": {

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const STATUS: Record<IncomingStatus, { label: string }> = {
-  pending: { label: "Pending" },
+  pending: { label: "Incoming" },
   available: { label: "Available" },
   declined: { label: "Declined" },
   returned: { label: "Returned" },
@@ -26,7 +26,7 @@ export default async function IncomingPage() {
       <div className="grid gap-1">
         <h1 className="text-xl font-semibold">Incoming funds</h1>
         <p className="text-sm text-muted-foreground">
-          ACH credits sent to this account. Each is Pending until the bank accepts it, then Available. A pending amount is
+          ACH credits sent to this account. Each is Incoming until the bank accepts it, then Available. A pending amount is
           the bank&apos;s figure and isn&apos;t in the ledger yet; once accepted, the amount shown is the ledger&apos;s.
         </p>
       </div>
@@ -67,19 +67,11 @@ export default async function IncomingPage() {
                   <LocalTime iso={row.receivedAt} withSeconds />
                 </TableCell>
                 <TableCell>
-                  {row.status === "pending" ? (
-                    <span className="grid">
-                      <LocalTime iso={row.expectedAt} withSeconds />
-                      <span className="text-xs text-muted-foreground">automatically_resolves_at</span>
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      <LocalTime iso={row.expectedAt} withSeconds />
-                    </span>
-                  )}
+                  {/* Only meaningful while it's on its way: once accepted, Accepted says when it arrived. */}
+                  {row.status === "pending" ? <LocalTime iso={row.expectedAt} withSeconds /> : <span className="text-muted-foreground">—</span>}
                 </TableCell>
                 <TableCell>
-                  <LocalTime iso={row.acceptedAt} withSeconds />
+                  {row.acceptedAt ? <LocalTime iso={row.acceptedAt} withSeconds /> : <span className="text-muted-foreground">—</span>}
                 </TableCell>
               </TableRow>
             ))}

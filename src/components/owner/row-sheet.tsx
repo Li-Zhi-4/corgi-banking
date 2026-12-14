@@ -1,5 +1,6 @@
+import Link from "next/link";
 import type { HistoryKind, HistoryRow } from "@/lib/activity/history";
-import { getRowJournals } from "@/lib/activity/row-journals";
+import { getRowJournals, type RowJournal } from "@/lib/activity/row-journals";
 import type { Db } from "@/lib/db/client";
 import { RowAmount, RowDetail } from "./history-table";
 import { LocalTime } from "./local-time";
@@ -34,16 +35,39 @@ const STEP_LABEL: Record<string, string> = {
 };
 
 const STEP_TEXT: Record<string, string> = {
-  hold_placed: "Reserved from your available balance. The ledger balance doesn't change yet.",
-  hold_changed: "The amount reserved changed.",
-  hold_released: "The reserved amount is free to spend again.",
-  card_settlement: "The merchant finalised the charge, so it left the ledger.",
-  card_refund: "The merchant sent money back.",
   inbound_ach_credit: "The bank accepted the deposit, so it's in the ledger and spendable.",
   inbound_ach_returned: "The deposit was sent back.",
   unmapped: "Increase posted something we have no category for. Ops will review it.",
   adjustment: "A correction approved by two ops reviewers.",
 };
+
+/** One sentence per step, with the step's own amount, so the steps add up to what the row shows. */
+function stepText(j: RowJournal, settled: boolean): React.ReactNode {
+  const hold = <Money cents={Math.abs(j.holdCents)} />;
+  const posted = <Money cents={Math.abs(j.postedCents)} />;
+  switch (j.kind) {
+    case "hold_placed":
+      return <>Reserved {hold} from your available balance. The ledger balance doesn&apos;t change yet.</>;
+    case "hold_changed":
+      return j.holdCents > 0 ? (
+        <>{hold} came off the hold: the merchant settled or cancelled part of it.</>
+      ) : (
+        <>The merchant raised the hold by {hold}.</>
+      );
+    case "hold_released":
+      return settled ? (
+        <>The rest of the hold, {hold}, is free to spend again.</>
+      ) : (
+        <>The hold ended with no charge (cancelled or expired): {hold} is free to spend again.</>
+      );
+    case "card_settlement":
+      return <>The merchant settled the charge: {posted} left your ledger balance.</>;
+    case "card_refund":
+      return <>The merchant sent {posted} back to your account.</>;
+    default:
+      return STEP_TEXT[j.kind] ?? null;
+  }
+}
 
 /**
  * The sheet for one History row (`?row=<row key>`): what it is, its status and amount, then each
@@ -53,6 +77,7 @@ export async function RowSheet({
   db,
   businessAccountId,
   row,
+  refunds = [],
   sheetBase,
   closeHref,
   cardLast4,
@@ -60,11 +85,15 @@ export async function RowSheet({
   db: Db;
   businessAccountId: string;
   row: HistoryRow;
+  /** Refund rows linked to this purchase: their steps end its timeline. */
+  refunds?: HistoryRow[];
   sheetBase: string;
   closeHref: string;
   cardLast4: string | null;
 }) {
-  const journals = await getRowJournals(db, businessAccountId, row.journalIds);
+  const refundKeyByJournal = new Map(refunds.flatMap((r) => r.journalIds.map((id) => [id, r.key] as const)));
+  const journals = await getRowJournals(db, businessAccountId, [...row.journalIds, ...refundKeyByJournal.keys()]);
+  const settled = journals.some((j) => j.kind === "card_settlement");
   const onCard = (row.kind === "card" || row.kind === "refund" || row.kind === "declined") && cardLast4;
   const kind = `${KIND_LABEL[row.kind]}${onCard ? ` · card ••${cardLast4}` : ""}`;
   const href = (key: string) => `${sheetBase}${sheetBase.includes("?") ? "&" : "?"}row=${encodeURIComponent(key)}`;
@@ -72,7 +101,7 @@ export async function RowSheet({
   const steps: {
     key: string;
     title: string;
-    text: string | null;
+    text: React.ReactNode;
     at: string | null;
     dateOnly?: boolean;
     amounts?: React.ReactNode;
@@ -83,7 +112,16 @@ export async function RowSheet({
     journals.map((j) => ({
       key: `j${j.id}`,
       title: STEP_LABEL[j.kind] ?? j.kind,
-      text: STEP_TEXT[j.kind] ?? null,
+      text: refundKeyByJournal.has(j.id) ? (
+        <>
+          {stepText(j, settled)}{" "}
+          <Link className="underline underline-offset-2" href={href(refundKeyByJournal.get(j.id)!)}>
+            Open the refund
+          </Link>
+        </>
+      ) : (
+        stepText(j, settled)
+      ),
       at: j.effectiveAt,
       amounts: (
         <>
@@ -204,5 +242,7 @@ export function HistoryRowSheet({
   cardLast4: string | null;
 }) {
   const row = rows.find((r) => r.key === rowKey);
-  return row ? <RowSheet db={db} businessAccountId={businessAccountId} row={row} sheetBase={base} closeHref={base} cardLast4={cardLast4} /> : null;
+  if (!row) return null;
+  const refunds = rows.filter((r) => row.refundedBy.includes(r.key));
+  return <RowSheet db={db} businessAccountId={businessAccountId} row={row} refunds={refunds} sheetBase={base} closeHref={base} cardLast4={cardLast4} />;
 }

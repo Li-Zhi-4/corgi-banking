@@ -33,15 +33,15 @@ export function SendSheet({
         <div className="text-[32px] font-medium leading-tight tracking-tight tabular-nums">
           <Money cents={availableCents} />
         </div>
-        <p className="text-sm text-[#4e4e4e]">Sent by ACH to a recipient you&apos;ve linked through Plaid. It&apos;s held from available until it settles.</p>
+        <p className="text-sm text-[#4e4e4e]">Sent by ACH to one of your recipients. It&apos;s held from available until it settles.</p>
       </SheetSection>
       <SheetSection>
         {payees.length > 0 ? (
           <SendPaymentForm payees={payees} availableCents={availableCents} idempotencyKey={idempotencyKey} defaultPayeeId={defaultPayeeId} returnTo={closeHref} />
         ) : (
           <div className="grid gap-3">
-            <p className="text-sm text-[#4e4e4e]">No recipient yet. Link a bank account to send transfers to it.</p>
-            <LinkBankButton label="Link bank account" />
+            <p className="text-sm text-[#4e4e4e]">No recipients yet. Link your own bank account, or add someone else&apos;s from Transfers → Recipients.</p>
+            <LinkBankButton label="Link your bank account" />
           </div>
         )}
       </SheetSection>

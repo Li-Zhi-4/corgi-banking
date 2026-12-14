@@ -116,6 +116,19 @@ describe("event detail and the duplicate demo", () => {
     const dupes = await listEvents(e().db.db, { duplicates: true });
     expect(dupes.rows.map((r) => r.eventId)).toEqual([created.id]);
     expect(dupes.rows[0]).toMatchObject({ deliveryCount: 2, journalCount: journalsBefore.length, outcomes: ["applied", "duplicate_ignored"], forged: false });
+    // Increase pushed it twice: a real re-delivery, so the row gets the duplicate tag.
+    expect(dupes.rows[0].redelivered).toBe(true);
+  });
+
+  it("the poller bringing an event the webhook already brought is overlap, not a re-delivery", async () => {
+    const { created } = await settlement();
+    await deliver([created], "poller");
+    const row = (await listEvents(e().db.db, {})).rows.find((r) => r.eventId === created.id)!;
+    expect(row).toMatchObject({ deliveryCount: 2, outcomes: ["applied", "duplicate_ignored"], redelivered: false });
+
+    await replayForOps(e().deps, { eventId: created.id, mode: "replay" });
+    const replayed = (await listEvents(e().db.db, {})).rows.find((r) => r.eventId === created.id)!;
+    expect(replayed).toMatchObject({ deliveryCount: 3, redelivered: true });
   });
 
   it("Replay through the ops path adds a duplicate_ignored delivery, no journal, and an ops.event.replay audit row", async () => {

@@ -365,14 +365,17 @@ export async function openOtherCustomer(
 
 export const RESET_FUNDING = { amountCents: 50000, sender: "ACME PAYROLL" };
 
+/** Reset always opens the demo business under this name, so a test account's name never carries into the demo. */
+export const DEMO_ACCOUNT_NAME = "Corgi Coffee Co";
+
 /**
  * Archives the current account (the ledger is append-only: nothing is deleted), opens a fresh one
- * with a card, and funds it $500, accepted at once (PLAN debrief "Before the call").
+ * named `DEMO_ACCOUNT_NAME` with a card, and funds it $500, accepted at once (PLAN debrief "Before the call").
  */
 export async function resetDemo(deps: SandboxDeps): Promise<SandboxResult> {
   return guarded("reset_demo", async () => {
     const current = await getCurrentAccount(deps.db);
-    const name = current?.name ?? "Corgi Demo Co";
+    const name = DEMO_ACCOUNT_NAME;
     const before = current ? await getBalances(deps.db, current.id) : null;
     const intentId = await recordIntent(deps, "reset_demo", { archive_business_account_id: current?.id ?? null, name });
     let created;
@@ -847,16 +850,23 @@ export async function achNetwork(
     const params: Record<string, unknown> = { ach_transfer_id: transferId, payment_id: payment.id };
     if (input.step === "return") params.reason = reason;
     const amount = formatCents(payment.amountCents);
+    // Act on the transfer as Increase has it now, not as our row last saw it: Increase submits a
+    // transfer to the network by itself about a minute after it's created, so Submit can be stale.
+    const live = await deps.increase.achTransfers.retrieve(transferId);
+    const unsubmitted = live.status === "pending_submission" || live.status === "pending_approval";
+    const alreadySubmitted = input.step === "submit" && !unsubmitted;
     return simulate(deps, {
       action,
-      params,
+      params: alreadySubmitted ? { ...params, already: live.status } : params,
       account,
-      call: () =>
-        input.step === "submit"
-          ? deps.increase.simulations.achTransfers.submit(transferId)
-          : input.step === "settle"
-            ? deps.increase.simulations.achTransfers.settle(transferId, {})
-            : deps.increase.simulations.achTransfers.return(transferId, { reason }),
+      call: async () => {
+        if (input.step === "submit") return alreadySubmitted ? live : deps.increase.simulations.achTransfers.submit(transferId);
+        if (input.step === "settle") {
+          if (unsubmitted) await deps.increase.simulations.achTransfers.submit(transferId);
+          return deps.increase.simulations.achTransfers.settle(transferId, {});
+        }
+        return deps.increase.simulations.achTransfers.return(transferId, { reason });
+      },
       responseIds: (t) => ({
         ach_transfer_id: t.id,
         status: t.status,
@@ -866,8 +876,11 @@ export async function achNetwork(
       waitFor: (t) => [t.transaction_id ?? "", t.return?.transaction_id ?? ""],
       until: (t) => paymentCaughtUp(deps, payment.id, t),
       message: (t) => {
+        if (alreadySubmitted) return `Increase had already submitted the ${amount} payment to the network by itself. Balances don't change yet.`;
         if (input.step === "submit") return `The ACH network accepted the ${amount} payment: it's submitted. Balances don't change yet.`;
-        if (input.step === "settle") return `The ${amount} payment settled: the hold became a posted −${amount}.`;
+        if (input.step === "settle") {
+          return `${unsubmitted ? "Submitted and settled" : "Settled"} the ${amount} payment: the hold became a posted −${amount}.`;
+        }
         const code = t.return?.raw_return_reason_code ?? ACH_RETURN_REASONS.find((r) => r.reason === reason)?.code ?? reason;
         return `The receiving bank returned the ${amount} payment (${code}). The money is back.`;
       },

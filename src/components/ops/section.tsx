@@ -16,7 +16,7 @@ export function Section({
   className?: string;
 }) {
   return (
-    <Band className={cn("grid gap-3 py-8", className)}>
+    <Band className={cn("grid grid-cols-[minmax(0,1fr)] gap-3 py-8", className)}>
       {title || description || actions ? (
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="grid gap-1">

@@ -48,12 +48,15 @@ export function ForgedBadge() {
 
 /**
  * Beside an event's title: only what an ops person should notice about its deliveries. A delivery that was
- * simply applied or skipped says nothing the Status column doesn't already say, so it gets no pill.
+ * simply applied or skipped, or the poller and the webhook both bringing it, says nothing the Status and
+ * Deliveries columns don't already say, so it gets no pill.
  */
-export function DeliveryExceptions({ outcomes, forged }: { outcomes: readonly string[]; forged: boolean }) {
+export function DeliveryExceptions({ outcomes, forged, redelivered }: { outcomes: readonly string[]; forged: boolean; redelivered: boolean }) {
   const pills = [];
   if (outcomes.includes("failed")) pills.push(<StatusPill key="failed" label="failed" tone="failed" />);
-  if (outcomes.includes("duplicate_ignored")) pills.push(<StatusPill key="dup" label="duplicate" tone="progress" />);
+  // Only a real re-delivery is worth a pill. The poller catching an event the webhook already brought
+  // is how we make sure nothing is missed, so it shows only in the Deliveries count.
+  if (redelivered && outcomes.includes("duplicate_ignored")) pills.push(<StatusPill key="dup" label="duplicate" tone="progress" />);
   if (outcomes.includes("dropped_by_demo")) pills.push(<SimulatedTag key="dropped" label="dropped" />);
   if (forged) pills.push(<SimulatedTag key="forged" label="forged" />);
   return pills.length ? <span className="flex flex-wrap gap-1">{pills}</span> : null;

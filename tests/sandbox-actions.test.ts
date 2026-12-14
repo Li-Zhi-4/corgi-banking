@@ -97,7 +97,7 @@ describe("Sandbox drawer: account", () => {
     expect(result).toMatchObject({ ok: true, action: "reset_demo" });
     const fresh = await getCurrentAccount(e.db.db);
     expect(fresh!.id).not.toBe(old!.id);
-    expect(fresh!.name).toBe(old!.name);
+    expect(fresh!.name).toBe("Corgi Coffee Co");
     expect(await balances(e)).toEqual({ ledger: 50000, available: 50000, holds: 0, pendingIncoming: 0 });
 
     const [archived] = await e.db.db.select().from(businessAccounts).where(eq(businessAccounts.id, old!.id));

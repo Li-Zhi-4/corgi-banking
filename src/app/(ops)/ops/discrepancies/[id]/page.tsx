@@ -405,11 +405,23 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
                     </div>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
-                    To double-check, run{" "}
-                    <Link href="/ops/reconciliation" className="underline underline-offset-2">
-                      reconciliation
-                    </Link>{" "}
-                    again: this item should come back matched.
+                    {detail.resolution === "explained" ? (
+                      <>
+                        Explaining a case doesn&apos;t change our books. If the difference is real, the next{" "}
+                        <Link href="/ops/reconciliation" className="underline underline-offset-2">
+                          reconciliation
+                        </Link>{" "}
+                        run finds it again and opens a new case.
+                      </>
+                    ) : (
+                      <>
+                        To double-check, run{" "}
+                        <Link href="/ops/reconciliation" className="underline underline-offset-2">
+                          reconciliation
+                        </Link>{" "}
+                        again: this item should come back matched.
+                      </>
+                    )}
                   </p>
                 </div>
               )}

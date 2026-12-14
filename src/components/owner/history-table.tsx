@@ -43,7 +43,7 @@ export function RowDetail({ row, href }: { row: HistoryRow; href: (key: string) 
   }
   if (row.kind === "card" && row.status === "Posted") {
     if (row.heldCents < 0) parts.push(<><Money cents={-row.heldCents} /> still held</>);
-    else if (row.holdPlacedCents < 0) parts.push(<>hold of <Money cents={-row.holdPlacedCents} /> released</>);
+    else if (row.holdPlacedCents < 0) parts.push(<>Held <Money cents={-row.holdPlacedCents} /> until it settled</>);
   }
   if (row.status === "Released") parts.push(<>Hold of <Money cents={-row.holdPlacedCents} /> released · no charge</>);
   if (row.refundOf) {
@@ -95,7 +95,9 @@ function sheetHref(sheetBase: string, row: HistoryRow): string {
  * sheet: the whole row is clickable.
  */
 export function HistoryTable({ rows, linkBase = "", sheetBase }: { rows: HistoryRow[]; linkBase?: string; sheetBase?: string }) {
-  const href = (key: string) => `${linkBase}#${rowAnchor(key)}`;
+  // With a sheet, a linked row (a refund, the purchase it refunds) opens in the sheet; otherwise jump to it.
+  const href = (key: string) =>
+    sheetBase ? `${sheetBase}${sheetBase.includes("?") ? "&" : "?"}row=${encodeURIComponent(key)}` : `${linkBase}#${rowAnchor(key)}`;
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">No money has moved yet.</p>;
   return (
     <Table>

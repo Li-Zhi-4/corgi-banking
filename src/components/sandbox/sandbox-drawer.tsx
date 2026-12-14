@@ -26,7 +26,6 @@ import { ACH_RETURN_REASONS } from "@/lib/sandbox/ach-reasons";
 import type { DrawerOptions, OpenHold, OutboundPaymentOption, ReplayableEvent } from "@/lib/sandbox/options";
 import { FaultSection } from "./fault-section";
 import { ActionForm, LatestResultProvider, SelectField, TextField } from "./form-parts";
-import { SyncButton } from "./sync-button";
 
 /**
  * The Sandbox controls drawer: one shared component, titled "Simulated outside world". Everything in
@@ -55,7 +54,7 @@ export function SandboxDrawer({
         render={
           <button
             type="button"
-            className="inline-flex h-11 items-center gap-2 rounded-full border border-dashed border-[#cc4a00] bg-white px-4 text-sm font-medium text-[#30313d] hover:bg-[#fff7ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#cc4a00]"
+            className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-dashed border-[#cc4a00] bg-white px-4 text-sm font-medium text-[#30313d] hover:bg-[#fff7ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#cc4a00]"
           />
         }
       >
@@ -84,16 +83,13 @@ export function SandboxDrawer({
                 <AchNetworkSection payments={options.outboundPayments} />
                 <Separator />
                 <IdempotencySection events={options.events} />
-                <Separator />
+                {/* Sync isn't simulated, so it lives in the top bar, not here. */}
                 {role === "ops" ? (
                   <>
-                    <FaultSection />
                     <Separator />
+                    <FaultSection />
                   </>
                 ) : null}
-                <Section title="Sync from Increase" note="Pulls any events we haven't seen. Webhooks don't reach a local server.">
-                  <SyncButton />
-                </Section>
               </>
             ) : null}
           </div>
@@ -270,7 +266,7 @@ function AchNetworkSection({ payments }: { payments: OutboundPaymentOption[] }) 
   if (!selected) {
     return (
       <Section title="ACH network" note="The ACH network submits, settles or returns the business's outbound payments.">
-        <p className="text-xs text-muted-foreground">No outbound payments yet. Send one from Payments.</p>
+        <p className="text-xs text-muted-foreground">No outbound payments yet. Send one from Transfers.</p>
       </Section>
     );
   }
@@ -296,8 +292,8 @@ function AchNetworkSection({ payments }: { payments: OutboundPaymentOption[] }) 
         </div>
         <div className="grid gap-2">
           <p className="text-sm font-medium">Settle</p>
-          <p className="text-xs text-muted-foreground">The hold becomes a posted debit. Needs Submit first.</p>
-          <ActionForm action={achSettleAction} submitLabel="Settle" pendingLabel="Settling…" variant="outline" disabled={!submitted || selected.settled}>
+          <p className="text-xs text-muted-foreground">The hold becomes a posted debit. Submits it first if Increase hasn&apos;t yet.</p>
+          <ActionForm action={achSettleAction} submitLabel="Settle" pendingLabel="Settling…" variant="outline" disabled={!(canSubmit || submitted) || selected.settled}>
             <input type="hidden" name="paymentId" value={id} />
           </ActionForm>
         </div>

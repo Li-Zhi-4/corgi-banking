@@ -118,7 +118,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/ops/audit"
               <TableRow>
                 <TableHead>What happened</TableHead>
                 <TableHead>Who</TableHead>
-                <TableHead>Customer</TableHead>
+                {scope.customer ? null : <TableHead>Customer</TableHead>}
                 <TableHead>When</TableHead>
                 <TableHead>Target</TableHead>
               </TableRow>
@@ -149,7 +149,9 @@ export default async function AuditPage({ searchParams }: PageProps<"/ops/audit"
                       <div>{row.actorEmail ?? "System"}</div>
                       {row.actorRole ? <div className="text-muted-foreground capitalize">{row.actorRole}</div> : null}
                     </TableCell>
-                    <TableCell className="text-xs">{row.customerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                    {scope.customer ? null : (
+                      <TableCell className="text-xs">{row.customerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                    )}
                     <TableCell className="text-xs">
                       <LocalTime iso={row.at} withSeconds />
                     </TableCell>

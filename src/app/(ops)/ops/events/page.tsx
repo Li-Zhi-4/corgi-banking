@@ -146,7 +146,7 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
             hint={filtered ? undefined : "Use Sync from Increase, or run something from Sandbox controls."}
           />
         ) : (
-          <EventsTable rows={list.rows} />
+          <EventsTable rows={list.rows} showCustomer={!scope.customer} />
         )}
 
         {list.page > 1 || list.hasMore ? (
