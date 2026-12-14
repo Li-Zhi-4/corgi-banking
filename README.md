@@ -110,43 +110,40 @@ These stand in for the outside world, using real calls to the Increase sandbox. 
 - **Faults (ops only):** lose an incoming deposit's webhooks, or post the next card settlement $9 off, so reconciliation has something to catch.
 - **Reset demo:** archive the account and open a fresh one with $500.
 
-## 3. Demo credentials
+## 3. Assumptions and simplifications
 
-_To be added._
+**What's live and what's simulated**
 
-## 4. Run the scenario yourself
+- **Live:** the Increase and Plaid sandboxes. Every account, card, transaction, transfer, bank link and Increase event in the app is a real sandbox object or call.
+- **Simulated:** the outside world, from the Sandbox controls drawer. A merchant's charges, a deposit from someone else, and the ACH network moving a transfer are real calls to Increase's sandbox simulations. Duplicate webhooks and the two faults are injected by our own app.
+- Plaid's sandbox account numbers are fictional, so money "arriving" at the linked bank is simulated.
 
-_To be added._
+**Assumptions**
 
-## 5. Architecture
+- **"The merchant reverses the settled charge" means a refund:** a new +$65 transaction linked to the charge, which is never edited. Disputes and chargebacks are out of scope.
+- **Settle means a final settlement.** Settling $65 of an $80 hold also releases the other $15, as most merchants do, so the brief's scenario reads $500/$500 → $500/$420 → $435/$435 → $500/$500.
+- **Available funds follow the bank.** A deposit becomes spendable when Increase accepts it; we add no hold period of our own.
+- **US dollars only,** stored as integer cents.
 
-_To be added._
+**Simplifications**
 
-## 6. How money is modelled
+- **No time travel.** Timestamps are real, so the brief's "later" happens minutes apart, not days.
+- **Reset demo opens a fresh account** instead of deleting history. Reviewers share one demo account.
+- **Webhooks are processed as they arrive,** with a poller as backup, rather than through a queue.
+- **Balances are summed from the ledger on every view,** with no cached balance. That's fine at this size.
+- **Two seeded ops reviewers** stand in for an ops team, so two-person approval can be shown.
 
-_To be added._
+Every decision and the reasoning behind it are in [DECISIONS.md](docs/decisions/DECISIONS.md) and the [full decision log](docs/decisions/FULL-DECISION-LOG.md).
 
-## 7. Integrations: live vs simulated
+## 4. How to run locally
 
-_To be added._
+1. Copy `.env.example` to `.env.local` and fill in your Increase sandbox, Plaid sandbox and Supabase keys. The Increase client refuses any URL other than the sandbox.
+2. Run `pnpm install`, `pnpm db:migrate`, `pnpm seed --db=supabase`, then `pnpm dev`.
+3. For tests: `docker compose up -d db`, `pnpm db:migrate:test`, then `pnpm test`.
 
-## 8. Assumptions and simplifications
+Sign-in is Supabase Auth (email and password), and each user's role (`owner` or `ops`) is in `profiles`. The seed creates one owner and two ops users; their generated passwords go to `.env.seed.local`, which is git-ignored.
 
-_To be added: a decisions document will accompany the final submission._
+## 5. Known limitations
 
-## 9. What I left out and why
-
-_To be added._
-
-## 10. How to run locally
-
-_More to be added._
-
-- Sign-in is Supabase Auth (email and password); the role (`owner` or `ops`) is in `profiles`.
-- `pnpm seed --db=supabase` (or `--db=local` for `pnpm dev:local`) creates one owner and two ops users with the Supabase admin API. Their generated passwords go to `.env.seed.local`, which is git-ignored.
-
-## 11. Known limitations
-
-_More to be added._
-
-- **Plaid access tokens are stored in plain text** in `external_accounts.plaid_access_token`. This is acceptable only because everything here is Plaid **sandbox**. A real deployment would encrypt them at rest (or keep them in a secrets store) and restrict who can read the column. They are never sent to the browser, logged or written to the audit log.
+- **Plaid access tokens are stored in plain text** in `external_accounts.plaid_access_token`. That's acceptable only because everything here is Plaid **sandbox**. A real deployment would encrypt them at rest, or keep them in a secrets store. They are never sent to the browser, logged or written to the audit log.
+- More, including the audit findings we deferred, in the full decision log's [Known limitations](docs/decisions/FULL-DECISION-LOG.md#10-known-limitations).
