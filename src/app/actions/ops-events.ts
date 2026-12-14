@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
-import { type OpsEventResult, replayForOps, retryAllFailed, syncForOps } from "@/lib/ops/events";
+import { type OpsEventResult, replayForOps, retryAllFailed } from "@/lib/ops/events";
 import { describeError } from "@/lib/sandbox/actions";
 import { appSandboxDeps } from "@/lib/sandbox/app-deps";
 
@@ -68,13 +68,3 @@ export async function retryAllFailedAction(): Promise<OpsEventResult> {
   }
 }
 
-export async function syncEventsAction(): Promise<OpsEventResult> {
-  const session = await requireRole("ops");
-  try {
-    const result = await syncForOps(await appSandboxDeps(session));
-    refresh();
-    return result;
-  } catch (error) {
-    return failed("sync", error);
-  }
-}

@@ -8,7 +8,6 @@ import {
   replayEventAction,
   retryAllFailedAction,
   retryEventAction,
-  syncEventsAction,
 } from "@/app/actions/ops-events";
 
 /** The event log's buttons: each a small form posting to its server action, with the result under it. */
@@ -25,18 +24,6 @@ function Result({ state }: { state: OpsEventActionState }) {
         </p>
       ) : null}
     </div>
-  );
-}
-
-export function SyncButton() {
-  const [state, action, pending] = useActionState(syncEventsAction, null);
-  return (
-    <form action={action} className="grid gap-2">
-      <Button type="submit" variant="outline" size="sm" disabled={pending}>
-        {pending ? "Syncing…" : "Sync from Increase"}
-      </Button>
-      <Result state={state} />
-    </form>
   );
 }
 

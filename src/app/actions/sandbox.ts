@@ -19,6 +19,7 @@ import {
   settleFinal,
   syncNow,
 } from "@/lib/sandbox/actions";
+import { syncForOps } from "@/lib/ops/events";
 import { appSandboxDeps } from "@/lib/sandbox/app-deps";
 import {
   type Parsed,
@@ -125,6 +126,15 @@ export async function injectDuplicateAction(_prev: SandboxActionState, form: For
   return run("inject_duplicate", form, parseEvent, injectDuplicate);
 }
 
+/**
+ * "Sync from Increase" (the top bar and the drawer). For ops it's the audited sync: an
+ * `ops.event.sync` row with the event counts before and after, and the ops pages refresh.
+ */
 export async function syncAction(): Promise<SandboxResult> {
-  return run("sync", null, null, (deps) => syncNow(deps));
+  return run("sync", null, null, async (deps) => {
+    if (deps.actor.role !== "ops") return syncNow(deps);
+    const result = await syncForOps(deps);
+    revalidatePath("/ops", "layout");
+    return result;
+  });
 }
