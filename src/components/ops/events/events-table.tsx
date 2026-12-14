@@ -18,7 +18,7 @@ export function EventsTable({ rows, showCustomer = true }: { rows: readonly Even
         <TableRow>
           <TableHead>What happened</TableHead>
           {showCustomer ? <TableHead>Customer</TableHead> : null}
-          <TableHead className="text-right">
+          <TableHead className="text-right whitespace-normal">
             <span title="What this event did to the customer's available balance, from the journals it wrote">Effect on available</span>
           </TableHead>
           <TableHead>Event time</TableHead>
@@ -64,7 +64,7 @@ export function EventsTable({ rows, showCustomer = true }: { rows: readonly Even
               ) : (
                 <>
                   <Money cents={row.summary.amountCents} signed />
-                  {row.summary.note ? <div className="text-xs whitespace-nowrap text-muted-foreground">{row.summary.note}</div> : null}
+                  {row.summary.note ? <div className="ml-auto max-w-40 text-xs whitespace-normal text-muted-foreground">{row.summary.note}</div> : null}
                 </>
               )}
             </TableCell>

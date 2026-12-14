@@ -95,6 +95,12 @@ export function SendPaymentForm({
             Back
           </Button>
         </div>
+        {/* sendPayment waits until the hold is in our books, so Available is right when the sheet closes. */}
+        {pending ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            Sent to Increase. Waiting for it to place the hold, which can take up to 30 seconds…
+          </p>
+        ) : null}
       </form>
     );
   }
