@@ -1,4 +1,4 @@
-import { SimulatedPill, StatusPill, type StatusTone } from "@/components/ops/pill";
+import { SimulatedPill, SimulatedTag, StatusPill, type StatusTone } from "@/components/ops/pill";
 
 /**
  * Pills for what happened to an event or a delivery, in the owner's five tones: applied is done,
@@ -44,4 +44,17 @@ export function StatusBadge({ status }: { status: string | null }) {
 /** A delivery we sent ourselves with a new event ID: the "inject duplicate" demo. */
 export function ForgedBadge() {
   return <SimulatedPill label="forged (simulated)" />;
+}
+
+/**
+ * Beside an event's title: only what an ops person should notice about its deliveries. A delivery that was
+ * simply applied or skipped says nothing the Status column doesn't already say, so it gets no pill.
+ */
+export function DeliveryExceptions({ outcomes, forged }: { outcomes: readonly string[]; forged: boolean }) {
+  const pills = [];
+  if (outcomes.includes("failed")) pills.push(<StatusPill key="failed" label="failed" tone="failed" />);
+  if (outcomes.includes("duplicate_ignored")) pills.push(<StatusPill key="dup" label="duplicate" tone="progress" />);
+  if (outcomes.includes("dropped_by_demo")) pills.push(<SimulatedTag key="dropped" label="dropped" />);
+  if (forged) pills.push(<SimulatedTag key="forged" label="forged" />);
+  return pills.length ? <span className="flex flex-wrap gap-1">{pills}</span> : null;
 }
