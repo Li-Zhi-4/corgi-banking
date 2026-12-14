@@ -16,7 +16,8 @@
     "spike": "tsx scripts/spike.ts",
     "seed": "tsx scripts/seed.ts",
     "sandbox:run": "tsx scripts/sandbox-run.ts",
-    "ops:run": "tsx scripts/ops-run.ts"
+    "ops:run": "tsx scripts/ops-run.ts",
+    "seed:customer": "tsx scripts/seed-customer.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

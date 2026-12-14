@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { accountOptions, parseIsoParam, stringParam } from "@/components/ops/ledger/account-options";
+import { parseIsoParam, stringParam } from "@/components/ops/ledger/account-options";
 import { LocalDateTimeInput } from "@/components/ops/ledger/local-datetime-input";
-import { NativeSelect } from "@/components/ops/ledger/native-select";
 import { EmptyState } from "@/components/ops/empty-state";
 import { IdText } from "@/components/ops/id-text";
 import { PageHeader } from "@/components/ops/page-header";
@@ -22,6 +21,8 @@ import { getBalances } from "@/lib/ledger/balances";
 import { FIGURES, figureCents, getBreakdown } from "@/lib/ledger/breakdown";
 import { checkInvariants } from "@/lib/ledger/invariants";
 import { listBusinessAccounts } from "@/lib/ops/ledger";
+import { setOpsCustomerAction } from "@/app/actions/ops-scope";
+import type { Customer } from "@/lib/accounts/current";
 import { loadOps } from "@/lib/ops/load";
 import { getSystemAccountBalances } from "@/lib/ops/system-balances";
 
@@ -31,16 +32,15 @@ export const maxDuration = 60;
 const journalHref = (id: number) => `/ops/ledger/${id}`;
 
 export default async function BalancesPage({ searchParams }: PageProps<"/ops/balances">) {
-  const { db, account: active } = await loadOps();
+  const { db, scope } = await loadOps();
   const params = await searchParams;
   const accounts = await listBusinessAccounts(db);
-  const requested = stringParam(params.account);
-  const selected = accounts.find((a) => a.id === requested) ?? accounts.find((a) => a.id === active?.id) ?? accounts[0];
+  const selected = scope.customer ? accounts.find((a) => a.id === scope.customer!.id) : undefined;
   const rawAsOf = stringParam(params.asOf);
   const asOf = parseIsoParam(rawAsOf);
   const options = asOf ? { asOf } : undefined;
 
-  if (!selected) {
+  if (scope.customers.length === 0) {
     return (
       <>
         <PageHeader title="Balances" />
@@ -50,6 +50,7 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
       </>
     );
   }
+  if (!selected) return <AllCustomersBalances customers={scope.customers} />;
 
   const balances = await getBalances(db, selected.id, options);
   const [breakdowns, system, invariants] = await Promise.all([
@@ -58,7 +59,7 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
     checkInvariants(db),
   ]);
   // Increase's balance is only "now": a past available_balance isn't historical (SPIKE Q9).
-  const isActive = selected.id === active?.id;
+  const isActive = selected.status === "active";
   const bankCheck = !asOf && isActive ? await checkAgainstBank(getIncrease(), selected.increaseAccountId, balances) : null;
   const systemTotal = system.reduce((sum, r) => sum + r.cents, 0);
 
@@ -72,11 +73,6 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
       <Section className="gap-4">
         <form method="get" className="flex flex-wrap items-end gap-3 rounded-xl border border-[#eceff2] p-3">
           <div className="grid gap-1">
-            <Label htmlFor="b-account">Business account</Label>
-            <NativeSelect id="b-account" name="account" defaultValue={selected.id} options={accountOptions(accounts)} />
-            <span className="text-xs">&nbsp;</span>
-          </div>
-          <div className="grid gap-1">
             <Label htmlFor="b-asof">As of (empty = now)</Label>
             <LocalDateTimeInput id="b-asof" name="asOf" defaultIso={asOf?.toISOString() ?? null} />
           </div>
@@ -84,7 +80,7 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
             <Button type="submit" size="sm">
               Show
             </Button>
-            <Link href={`/ops/balances?account=${selected.id}`} className="self-center text-sm underline underline-offset-2">
+            <Link href="/ops/balances" className="self-center text-sm underline underline-offset-2">
               Now
             </Link>
           </div>
@@ -132,7 +128,7 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
               <p className="text-sm text-muted-foreground">
                 {asOf
                   ? "Hidden for a past time: Increase only reports its balance now, and a past available balance isn't historical."
-                  : "Only for the active account: an archived account's balance at Increase isn't what this demo tracks."}
+                  : "Only for open accounts: an archived account's balance at Increase isn't what this demo tracks."}
               </p>
             )}
           </CardContent>
@@ -244,6 +240,69 @@ export default async function BalancesPage({ searchParams }: PageProps<"/ops/bal
             </div>
           </details>
         ))}
+      </Section>
+    </>
+  );
+}
+
+/**
+ * With "All customers" chosen: one row per customer with its headline figures and the bank check.
+ * The breakdown below them is per customer, so "View" switches the sidebar to that customer.
+ */
+async function AllCustomersBalances({ customers }: { customers: Customer[] }) {
+  const { db } = await loadOps();
+  const accounts = await listBusinessAccounts(db);
+  const rows = await Promise.all(
+    customers.map(async (c) => {
+      const balances = await getBalances(db, c.id);
+      const account = accounts.find((a) => a.id === c.id);
+      const check = account ? await checkAgainstBank(getIncrease(), account.increaseAccountId, balances) : null;
+      return { customer: c, balances, check };
+    }),
+  );
+  return (
+    <>
+      <PageHeader
+        title="Balances"
+        description="Every customer's figures, each a SUM over its ledger lines, next to Increase's balance. Pick a customer to see how each figure is made up."
+      />
+      <Section>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Customer</TableHead>
+              <TableHead className="text-right">Ledger</TableHead>
+              <TableHead className="text-right">Holds</TableHead>
+              <TableHead className="text-right">Available</TableHead>
+              <TableHead>Bank check</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map(({ customer, balances, check }) => (
+              <TableRow key={customer.id}>
+                <TableCell className="font-medium">{customer.name}</TableCell>
+                <TableCell className="text-right">
+                  <Money cents={balances.ledgerCents} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <Money cents={balances.holdsCents} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <Money cents={balances.availableCents} />
+                </TableCell>
+                <TableCell>{check ? <BankBadge check={check} ours={balances} /> : "—"}</TableCell>
+                <TableCell className="text-right">
+                  <form action={setOpsCustomerAction.bind(null, customer.id)}>
+                    <Button type="submit" size="sm" variant="outline">
+                      View
+                    </Button>
+                  </form>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </Section>
     </>
   );

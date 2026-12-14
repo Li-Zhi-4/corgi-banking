@@ -21,9 +21,9 @@ function short(value: unknown): string {
 
 /** Who did what, when, and what changed. Newest first. */
 export default async function AuditPage({ searchParams }: PageProps<"/ops/audit">) {
-  const { db } = await loadOps();
+  const { db, scope } = await loadOps();
   const filters = parseAuditFilters(await searchParams);
-  const list = await listAuditLog(db, filters);
+  const list = await listAuditLog(db, { ...filters, businessAccountId: scope.customer?.id ?? null });
   const filtered = auditFilterQuery(filters) !== "";
 
   return (

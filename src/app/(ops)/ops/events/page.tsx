@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { EmptyState } from "@/components/ops/empty-state";
-import { ForgedBadge, OutcomeBadge, StatusBadge } from "@/components/ops/events/badges";
-import { RetryAllFailedButton, SyncButton } from "@/components/ops/events/event-actions";
-import { IdText } from "@/components/ops/id-text";
+import { DeliveryExceptions, OutcomeBadge, StatusBadge } from "@/components/ops/events/badges";
+import { RetryAllFailedButton } from "@/components/ops/events/event-actions";
+import { CopyId } from "@/components/ops/copy-id";
 import { PageHeader } from "@/components/ops/page-header";
 import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
+import { Money } from "@/components/owner/money";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
@@ -20,8 +21,8 @@ const selectClass = "h-8 rounded-lg border border-input bg-white px-2 text-sm";
 
 /** Where ops lands: what Increase told us, every delivery of it, and what we did with it. */
 export default async function EventsPage({ searchParams }: PageProps<"/ops/events">) {
-  const { db } = await loadOps();
-  const filters = parseEventFilters(await searchParams);
+  const { db, scope } = await loadOps();
+  const filters = { ...parseEventFilters(await searchParams), businessAccountId: scope.customer?.id ?? null };
   const list = await listEvents(db, filters);
   const invalid = await listInvalidSignatureDeliveries(db);
   const failedCount = await countFailedEvents(db);
@@ -34,7 +35,6 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
         description="Every Increase event we received, each delivery of it (duplicates included), and the journals it produced."
         actions={
           <>
-            <SyncButton />
             <RetryAllFailedButton failedCount={failedCount} />
             <a href={`/ops/events/export${eventFilterQuery(filters)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
               Export CSV
@@ -109,41 +109,55 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Event</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead>Object</TableHead>
-                <TableHead>Account</TableHead>
+                <TableHead>What happened</TableHead>
+                <TableHead>Customer</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Event time</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Deliveries</TableHead>
+                <TableHead className="text-right">Deliveries</TableHead>
                 <TableHead className="text-right">Journals</TableHead>
+                <TableHead>IDs</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {list.rows.map((row) => (
                 <TableRow key={row.eventId}>
-                  <TableCell className="max-w-56">
-                    <IdText id={row.eventId} href={`/ops/events/${encodeURIComponent(row.eventId)}`} />
+                  <TableCell className="min-w-52">
+                    <div className="grid gap-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/ops/events/${encodeURIComponent(row.eventId)}`}
+                          title={row.category}
+                          className="font-medium hover:text-[#cc4a00]"
+                        >
+                          {row.summary.title}
+                        </Link>
+                        <DeliveryExceptions outcomes={row.outcomes} forged={row.forged} />
+                      </div>
+                      <span className="text-xs text-muted-foreground">{row.summary.counterparty ?? "—"}</span>
+                    </div>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{row.category}</TableCell>
-                  <TableCell className="max-w-56">{row.associatedObjectId ? <IdText id={row.associatedObjectId} /> : "—"}</TableCell>
                   <TableCell className="text-xs">{row.businessAccountName ?? "—"}</TableCell>
+                  <TableCell className="text-right">{row.summary.amountCents === null ? "—" : <Money cents={row.summary.amountCents} />}</TableCell>
                   <TableCell className="text-xs">
                     <LocalTime iso={row.eventCreatedAt} withSeconds />
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={row.status} />
                   </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-xs tabular-nums text-muted-foreground">{row.deliveryCount}×</span>
-                      {row.outcomes.map((o) => (
-                        <OutcomeBadge key={o} outcome={o} />
-                      ))}
-                      {row.forged ? <ForgedBadge /> : null}
-                    </div>
+                  <TableCell
+                    className="text-right tabular-nums"
+                    title={`What happened to each delivery: ${row.outcomes.join(", ")}${row.forged ? " (one was forged)" : ""}`}
+                  >
+                    {row.deliveryCount}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{row.journalCount}</TableCell>
+                  <TableCell>
+                    <div className="grid gap-0.5">
+                      <CopyId id={row.eventId} label="Event" href={`/ops/events/${encodeURIComponent(row.eventId)}`} />
+                      {row.associatedObjectId ? <CopyId id={row.associatedObjectId} label="Object" /> : null}
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -191,7 +205,7 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
                   <TableCell className="text-xs">
                     <LocalTime iso={d.receivedAt} withSeconds />
                   </TableCell>
-                  <TableCell className="max-w-56">{d.increaseEventId ? <IdText id={d.increaseEventId} /> : "—"}</TableCell>
+                  <TableCell className="max-w-56">{d.increaseEventId ? <CopyId id={d.increaseEventId} /> : "—"}</TableCell>
                   <TableCell className="font-mono text-xs">{d.source}</TableCell>
                   <TableCell>
                     <OutcomeBadge outcome={d.outcome} />

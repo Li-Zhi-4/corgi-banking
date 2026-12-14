@@ -62,12 +62,13 @@ function toRunRow(raw: RawRun): RunRow {
 }
 
 /** The newest runs for one business account. */
-export async function listRuns(exec: Executor, businessAccountId: string, limit = 50): Promise<RunRow[]> {
+/** Newest first; every customer's runs when `businessAccountId` is null. */
+export async function listRuns(exec: Executor, businessAccountId: string | null, limit = 50): Promise<RunRow[]> {
   const rows = await exec
     .select(runColumns)
     .from(reconciliationRuns)
     .leftJoin(profiles, eq(profiles.id, reconciliationRuns.triggeredBy))
-    .where(eq(reconciliationRuns.businessAccountId, businessAccountId))
+    .where(businessAccountId ? eq(reconciliationRuns.businessAccountId, businessAccountId) : undefined)
     .orderBy(desc(reconciliationRuns.id))
     .limit(limit);
   return rows.map(toRunRow);

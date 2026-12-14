@@ -10,12 +10,17 @@ export const maxDuration = 60;
 
 /** The ops shell, built like the owner's: sidebar, 64px top bar, full-width content laid out in bands, and the right rail. */
 export default async function OpsLayout({ children }: LayoutProps<"/ops">) {
-  const { session, db, account } = await loadOps();
+  const { session, db, account, scope } = await loadOps();
   const options = account ? await getDrawerOptions(db, account.id) : null;
 
   return (
     <div className="flex min-h-full flex-1">
-      <OpsSidebar businessName={account?.name ?? null} displayName={session.displayName} email={session.email} />
+      <OpsSidebar
+        customers={scope.customers}
+        selectedCustomerId={scope.customer?.id ?? null}
+        displayName={session.displayName}
+        email={session.email}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-b border-[#eceff2] bg-white">
           <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-end gap-2 px-6">

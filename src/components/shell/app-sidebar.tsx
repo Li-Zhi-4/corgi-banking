@@ -44,8 +44,8 @@ export function AppSidebar({
   footerTitle,
   footerSubtitle,
 }: {
-  /** The first line under the brand: the business the user is looking at. */
-  context: string;
+  /** The first line under the brand: the business the user is looking at (or ops' customer picker). */
+  context: React.ReactNode;
   roleLabel: string;
   /** Nothing to navigate (no account yet): pass null to hide the links. */
   links: readonly SidebarLink[] | null;
@@ -88,7 +88,7 @@ export function AppSidebar({
       <div className={cn("flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto py-5", collapsed ? "items-center" : "px-3")}>
         {collapsed ? null : (
           <div className="px-2">
-            <div className="truncate text-sm font-medium">{context}</div>
+            {typeof context === "string" ? <div className="truncate text-sm font-medium">{context}</div> : context}
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               {roleLabel}
               <span className="rounded-full bg-[#ffedd5] px-2 py-px text-[11px] font-medium text-[#7e2a0c]">Sandbox</span>

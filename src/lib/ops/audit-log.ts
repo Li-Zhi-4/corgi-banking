@@ -69,9 +69,28 @@ export interface AuditList {
   hasMore: boolean;
 }
 
-export async function listAuditLog(exec: Executor, filters: AuditFilters = {}): Promise<AuditList> {
+/**
+ * The customer an audit row is about, worked out from its target. Rows about nothing customer-specific
+ * (faults, sign-ins) have none, so they only show under "All customers".
+ */
+const auditCustomer = sql`(case a.target_type
+  when 'business_account' then a.target_id
+  when 'outbound_payment' then (select x.business_account_id::text from outbound_payments x where x.id::text = a.target_id)
+  when 'external_account' then (select x.business_account_id::text from external_accounts x where x.id::text = a.target_id)
+  when 'reconciliation_run' then (select x.business_account_id::text from reconciliation_runs x where x.id::text = a.target_id)
+  when 'discrepancy' then (select x.business_account_id::text from discrepancies x where x.id::text = a.target_id)
+  when 'adjustment' then (select d.business_account_id::text from adjustments x join discrepancies d on d.id = x.discrepancy_id
+                           where x.id::text = a.target_id)
+  when 'webhook_event' then (select o.business_account_id::text from webhook_events e
+                               join external_objects o on o.provider = 'increase' and o.external_id = e.associated_object_id
+                              where e.increase_event_id = a.target_id limit 1)
+end)`;
+
+/** `businessAccountId` comes from the sidebar's customer switcher, not the URL. */
+export async function listAuditLog(exec: Executor, filters: AuditFilters & { businessAccountId?: string | null } = {}): Promise<AuditList> {
   const page = filters.page && filters.page > 1 ? filters.page : 1;
   const conditions: SQL[] = [sql`true`];
+  if (filters.businessAccountId) conditions.push(sql`${auditCustomer} = ${filters.businessAccountId}`);
   if (filters.actor) conditions.push(sql`lower(p.email) = lower(${filters.actor})`);
   if (filters.action) conditions.push(sql`a.action like ${`${filters.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
   if (filters.targetType) conditions.push(sql`a.target_type = ${filters.targetType}`);

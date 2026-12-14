@@ -14,8 +14,8 @@ import { listApprovals } from "@/lib/recon/adjustments";
 export const dynamic = "force-dynamic";
 
 export default async function ApprovalsPage() {
-  const { db, session } = await loadOps();
-  const rows = await listApprovals(db);
+  const { db, session, scope } = await loadOps();
+  const rows = await listApprovals(db, { businessAccountId: scope.customer?.id ?? null });
   const waiting = rows.filter((r) => r.status === "proposed").length;
 
   return (

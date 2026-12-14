@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/button";
  * Run now, with the cutoff choice. The default waits out the 2-minute grace period; "now" is the
  * demo shortcut (D-2), so something done a moment ago is judged instead of shown as timing.
  */
-export function RunNowForm() {
+/** `customer`: the sidebar's choice, a business account ID or "all" (one run per customer). */
+export function RunNowForm({ customer }: { customer: string }) {
   const [state, action, pending] = useActionState(runReconciliationAction, null);
   const name = useId();
   return (
     <form action={action} className="grid gap-3">
+      <input type="hidden" name="customer" value={customer} />
       <fieldset className="grid gap-2 text-sm" disabled={pending}>
         <legend className="mb-1 font-medium">Cutoff</legend>
         <label className="flex items-start gap-2">

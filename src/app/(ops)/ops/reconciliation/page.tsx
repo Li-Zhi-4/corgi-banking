@@ -23,17 +23,19 @@ const COUNT_COLUMNS = [
 ] as const;
 
 export default async function ReconciliationPage() {
-  const { db, account } = await loadOps();
-  const runs = account ? await listRuns(db, account.id) : [];
+  const { db, scope } = await loadOps();
+  const runs = await listRuns(db, scope.customer?.id ?? null);
+  const names = new Map(scope.customers.map((c) => [c.id, c.name]));
+  const all = scope.customer === null;
 
   return (
     <>
       <PageHeader
         title="Reconciliation"
-        description="Compare our ledger with Increase for the active account: every Transaction and Pending Transaction, plus the balances."
+        description="Compare our ledger with Increase for each customer: every Transaction and Pending Transaction, plus the balances."
       />
 
-      {!account ? (
+      {scope.customers.length === 0 ? (
         <Section>
           <EmptyState title="No active account" hint="Open one from Sandbox controls, then run reconciliation." />
         </Section>
@@ -44,11 +46,12 @@ export default async function ReconciliationPage() {
               <CardHeader>
                 <CardTitle>Run now</CardTitle>
                 <CardDescription>
-                  {account.name} · reads Increase and our ledger; never posts to the ledger. Problems open discrepancy cases.
+                  {all ? `All ${scope.customers.length} customers, one run each` : scope.customer!.name} · reads Increase and our
+                  ledger; never posts to the ledger. Problems open discrepancy cases.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <RunNowForm />
+                <RunNowForm customer={scope.customer?.id ?? "all"} />
               </CardContent>
             </Card>
           </Section>
@@ -61,6 +64,7 @@ export default async function ReconciliationPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Run</TableHead>
+                    {all ? <TableHead>Customer</TableHead> : null}
                     <TableHead>Started</TableHead>
                     <TableHead>Cutoff</TableHead>
                     <TableHead>By</TableHead>
@@ -82,6 +86,7 @@ export default async function ReconciliationPage() {
                           #{run.id}
                         </Link>
                       </TableCell>
+                      {all ? <TableCell className="text-xs">{(run.businessAccountId && names.get(run.businessAccountId)) ?? "Archived account"}</TableCell> : null}
                       <TableCell>
                         <LocalTime iso={run.startedAt.toISOString()} withSeconds />
                       </TableCell>

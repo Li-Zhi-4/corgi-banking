@@ -1,3 +1,4 @@
+import type { CurrentAccount } from "@/lib/accounts/current";
 import type { AccountNumber, AccountNumberCreateParams } from "increase/resources/account-numbers";
 import type { Account, AccountCreateParams, BalanceLookup } from "increase/resources/accounts";
 import type { Card, CardCreateParams } from "increase/resources/cards";
@@ -72,4 +73,6 @@ export interface SandboxDeps {
   deliverWebhook(request: Request): Promise<Response>;
   sleep?(ms: number): Promise<void>;
   now?(): Date;
+  /** Act on this account instead of the owner's (the other-customer seed script). */
+  account?: CurrentAccount;
 }

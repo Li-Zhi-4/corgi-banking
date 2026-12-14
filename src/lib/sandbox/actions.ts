@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { APIError } from "increase";
-import { type CurrentAccount, getCurrentAccount } from "@/lib/accounts/current";
+import { type CurrentAccount, OTHER_CUSTOMERS_KEY, getAccountById, getCurrentAccount } from "@/lib/accounts/current";
 import type { Executor } from "@/lib/db/client";
 import {
   auditLog,
@@ -100,7 +100,7 @@ export function describeError(error: unknown): string {
 // ---------- shared steps ----------
 
 async function requireAccount(deps: SandboxDeps): Promise<CurrentAccount> {
-  const account = await getCurrentAccount(deps.db);
+  const account = deps.account ?? (await getCurrentAccount(deps.db));
   if (!account) throw new SandboxInputError("There is no open account. Open one first.");
   return account;
 }
@@ -325,6 +325,42 @@ export async function openAccount(deps: SandboxDeps, input: { name: string }): P
       responseIds,
     };
   });
+}
+
+/**
+ * Opens another customer of the platform: a real Increase account, account number and card, marked
+ * in `app_state` so the owner UI never shows it and Reset demo leaves it be. Ops sees it in the
+ * customer switcher. Returns the new account, for the seed script to give it some activity.
+ */
+export async function openOtherCustomer(
+  deps: SandboxDeps,
+  input: { name: string },
+): Promise<{ result: SandboxResult; account: CurrentAccount | null }> {
+  const name = input.name.trim();
+  if (!name) return { result: { ok: false, action: "open_other_customer", message: "Enter a business name." }, account: null };
+  const intentId = await recordIntent(deps, "open_other_customer", { name });
+  let created;
+  try {
+    created = await createIncreaseAccount(deps, name);
+  } catch (error) {
+    const message = describeError(error);
+    await recordResponse(deps, intentId, { error: message });
+    return { result: { ok: false, action: "open_other_customer", message, intentId }, account: null };
+  }
+  const businessAccountId = await deps.db.transaction(async (tx) => {
+    const id = await insertAccountRows(tx, created, name);
+    await tx.execute(sql`
+      insert into app_state (key, value) values (${OTHER_CUSTOMERS_KEY}, jsonb_build_array(${id}::text))
+      on conflict (key) do update set value = app_state.value || jsonb_build_array(${id}::text), updated_at = now()`);
+    return id;
+  });
+  const responseIds = createdIds(created);
+  await recordResponse(deps, intentId, responseIds);
+  await audit(deps, "open_other_customer", businessAccountId, null, { intent_id: intentId, increase_response_ids: responseIds });
+  return {
+    result: { ok: true, action: "open_other_customer", message: `Opened ${name} as another customer.`, intentId, responseIds },
+    account: await getAccountById(deps.db, businessAccountId),
+  };
 }
 
 export const RESET_FUNDING = { amountCents: 50000, sender: "ACME PAYROLL" };

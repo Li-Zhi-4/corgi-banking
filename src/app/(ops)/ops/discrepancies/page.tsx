@@ -9,7 +9,7 @@ import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
-import { type StatusFilter, isUuid, listDiscrepancies, parseStatusFilter, parseTypeFilter } from "@/lib/recon/cases";
+import { type StatusFilter, listDiscrepancies, parseStatusFilter, parseTypeFilter } from "@/lib/recon/cases";
 import { DISCREPANCY_TYPES } from "@/lib/recon/types";
 import { cn } from "@/lib/utils";
 
@@ -28,27 +28,23 @@ function first(value: string | string[] | undefined): string | undefined {
 }
 
 export default async function DiscrepanciesPage({ searchParams }: PageProps<"/ops/discrepancies">) {
-  const { db, account } = await loadOps();
+  const { db, scope } = await loadOps();
   const params = await searchParams;
   const status = parseStatusFilter(first(params.status));
   const type = parseTypeFilter(first(params.type));
-  // Reconciliation runs per account, so the list defaults to the current one; ?account=all shows every account.
-  const accountParam = first(params.account);
-  const allAccounts = accountParam === "all" || (!account && !isUuid(accountParam));
-  const businessAccountId = allAccounts ? null : isUuid(accountParam) ? accountParam : (account?.id ?? null);
+  // The customer comes from the sidebar switcher; null shows every customer's.
+  const businessAccountId = scope.customer?.id ?? null;
 
   const { rows, counts } = await listDiscrepancies(db, { status, type, businessAccountId });
   const tabCount = (value: StatusFilter) =>
     value === "active" ? counts.open + counts.investigating : value === "all" ? counts.open + counts.investigating + counts.resolved : counts[value];
 
-  const href = (next: { status?: StatusFilter; type?: string | null; account?: string | null }) => {
+  const href = (next: { status?: StatusFilter; type?: string | null }) => {
     const q = new URLSearchParams();
     const s = next.status ?? status;
     if (s !== "active") q.set("status", s);
     const t = next.type === undefined ? type : next.type;
     if (t) q.set("type", t);
-    const a = next.account === undefined ? (allAccounts ? "all" : accountParam && isUuid(accountParam) ? accountParam : null) : next.account;
-    if (a) q.set("account", a);
     const text = q.toString();
     return text ? `/ops/discrepancies?${text}` : "/ops/discrepancies";
   };
@@ -58,11 +54,6 @@ export default async function DiscrepanciesPage({ searchParams }: PageProps<"/op
       <PageHeader
         title="Discrepancies"
         description="Differences reconciliation found between our ledger and Increase. Open one to compare both sides and resolve it."
-        actions={
-          <Link href={href({ account: allAccounts ? null : "all" })} className="text-sm underline underline-offset-2">
-            {allAccounts ? "Current account only" : "All accounts"}
-          </Link>
-        }
       />
 
       <Section className="gap-4">

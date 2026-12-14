@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { accountOptions, parseIsoParam, stringParam } from "@/components/ops/ledger/account-options";
+import { parseIsoParam, stringParam } from "@/components/ops/ledger/account-options";
 import { JournalBadges } from "@/components/ops/ledger/journal-badges";
 import { LocalDateTimeInput } from "@/components/ops/ledger/local-datetime-input";
 import { NativeSelect } from "@/components/ops/ledger/native-select";
@@ -14,20 +14,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { JOURNAL_KINDS, JOURNAL_SOURCES } from "@/lib/db/schema";
-import { type JournalFilters, listBusinessAccounts, listJournals } from "@/lib/ops/ledger";
+import { type JournalFilters, listJournals } from "@/lib/ops/ledger";
 import { loadOps } from "@/lib/ops/load";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function LedgerPage({ searchParams }: PageProps<"/ops/ledger">) {
-  const { db, account } = await loadOps();
+  const { db, scope } = await loadOps();
   const params = await searchParams;
-  const accounts = await listBusinessAccounts(db);
-
-  const accountParam = stringParam(params.account);
-  const businessAccountId =
-    accountParam === "all" || accounts.some((a) => a.id === accountParam) ? accountParam! : (account?.id ?? "all");
+  // The customer comes from the sidebar switcher; "all" when none is chosen.
+  const businessAccountId = scope.customer?.id ?? "all";
   const kind = stringParam(params.kind);
   const source = stringParam(params.source);
   const fault = stringParam(params.fault);
@@ -66,15 +63,6 @@ export default async function LedgerPage({ searchParams }: PageProps<"/ops/ledge
 
       <Section className="gap-6">
         <form method="get" className="flex flex-wrap items-end gap-3 rounded-xl border border-[#eceff2] p-3">
-          <div className="grid gap-1">
-            <Label htmlFor="f-account">Business account</Label>
-            <NativeSelect
-              id="f-account"
-              name="account"
-              defaultValue={businessAccountId}
-              options={[...accountOptions(accounts), { value: "all", label: "All accounts" }]}
-            />
-          </div>
           <div className="grid gap-1">
             <Label htmlFor="f-kind">Kind</Label>
             <NativeSelect

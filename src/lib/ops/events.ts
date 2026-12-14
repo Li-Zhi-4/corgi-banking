@@ -1,3 +1,4 @@
+import { type EventSummary, summarizeEvent } from "@/lib/ops/event-summary";
 import { type SQL, sql } from "drizzle-orm";
 import { recordAudit } from "@/lib/audit/record";
 import type { Executor } from "@/lib/db/client";
@@ -45,6 +46,8 @@ export interface EventFilters {
   duplicates?: boolean;
   /** 1-based. */
   page?: number;
+  /** One customer's events, from the sidebar's switcher (never the URL). */
+  businessAccountId?: string | null;
 }
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -92,9 +95,21 @@ function prefixPattern(value: string): string {
   return `${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
+/**
+ * The customer an event is about, from the object it names: a mirrored Increase object, a recipient
+ * (external account), or the account, account number or card itself. Null for anything else.
+ */
+const eventCustomerId = sql`coalesce(
+  (select o.business_account_id from external_objects o where o.provider = 'increase' and o.external_id = e.associated_object_id limit 1),
+  (select x.business_account_id from external_accounts x where x.increase_external_account_id = e.associated_object_id limit 1),
+  (select c.business_account_id from cards c where c.increase_card_id = e.associated_object_id limit 1),
+  (select b.id from business_accounts b
+    where b.increase_account_id = e.associated_object_id or b.increase_account_number_id = e.associated_object_id limit 1))`;
+
 /** WHERE conditions on `e` (webhook_events), shared by the list and the CSV export. */
 function eventConditions(filters: EventFilters): SQL {
   const conditions: SQL[] = [sql`true`];
+  if (filters.businessAccountId) conditions.push(sql`${eventCustomerId} = ${filters.businessAccountId}`);
   if (filters.status) conditions.push(sql`e.status = ${filters.status}`);
   if (filters.category) conditions.push(sql`e.category like ${prefixPattern(filters.category)}`);
   if (filters.objectId) conditions.push(sql`e.associated_object_id = ${filters.objectId}`);
@@ -132,6 +147,8 @@ export interface EventListRow {
   businessAccountName: string | null;
   forged: boolean;
   lastError: string | null;
+  /** What happened, in words, from our mirror of the object. */
+  summary: EventSummary;
 }
 
 export interface EventList {
@@ -150,9 +167,29 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
            e.event_created_at, e.first_received_at, e.status, e.last_error,
            d.delivery_count, d.outcomes, d.forged,
            (select count(*) from journal_entries j where j.increase_event_id = e.increase_event_id) as journal_count,
-           (select b.name from external_objects o join business_accounts b on b.id = o.business_account_id
-             where o.provider = 'increase' and o.external_id = e.associated_object_id limit 1) as account_name
+           (select b.name from business_accounts b where b.id = ${eventCustomerId}) as account_name,
+           m.object_type as mirror_type, m.status as mirror_status, m.amount_cents as mirror_amount, m.payload as mirror_payload,
+           pay.payee
       from webhook_events e
+      left join lateral (
+        select o.object_type, o.status, o.amount_cents, o.payload
+          from external_objects o
+         where o.provider = 'increase' and o.external_id = e.associated_object_id
+         limit 1
+      ) m on true
+      left join lateral (
+        select coalesce(x.institution_name, x.holder_name) || coalesce(' ••' || x.mask, '') as payee
+          from outbound_payments p
+          join external_accounts x on x.id = p.external_account_id
+         where p.increase_ach_transfer_id in (e.associated_object_id,
+                 m.payload -> 'source' -> 'ach_transfer_instruction' ->> 'transfer_id',
+                 m.payload ->> 'ach_transfer_id')
+         union all
+        select coalesce(x.institution_name, x.holder_name) || coalesce(' ••' || x.mask, '')
+          from external_accounts x
+         where x.increase_external_account_id = e.associated_object_id
+         limit 1
+      ) pay on true
       left join lateral (
         select count(*) as delivery_count,
                array_remove(array_agg(distinct d.outcome), null) as outcomes,
@@ -179,6 +216,18 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
       businessAccountName: toNullableString(r.account_name),
       forged: r.forged === true,
       lastError: toNullableString(r.last_error),
+      summary: summarizeEvent(
+        String(r.category),
+        r.mirror_type || r.payee
+          ? {
+              objectType: toNullableString(r.mirror_type),
+              status: toNullableString(r.mirror_status),
+              amountCents: r.mirror_amount === null || r.mirror_amount === undefined ? null : toSafeInteger(r.mirror_amount),
+              payload: typeof r.mirror_payload === "string" ? JSON.parse(r.mirror_payload) : r.mirror_payload,
+              payee: toNullableString(r.payee),
+            }
+          : null,
+      ),
     }),
   );
   return { rows: mapped.slice(0, EVENTS_PAGE_SIZE), page, pageSize: EVENTS_PAGE_SIZE, hasMore: mapped.length > EVENTS_PAGE_SIZE };

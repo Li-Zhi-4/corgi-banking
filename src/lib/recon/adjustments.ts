@@ -299,8 +299,11 @@ export interface ApprovalRow extends AdjustmentView {
   accountName: string | null;
 }
 
-/** Proposed adjustments first, then decided ones; newest first within each. */
-export async function listApprovals(exec: Executor, options: { limit?: number } = {}): Promise<ApprovalRow[]> {
+/** Proposed adjustments first, then decided ones; newest first within each. One customer's, or everyone's. */
+export async function listApprovals(
+  exec: Executor,
+  options: { limit?: number; businessAccountId?: string | null } = {},
+): Promise<ApprovalRow[]> {
   const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select a.*, pp.email as proposed_by_email, dp.email as decided_by_email,
@@ -310,6 +313,7 @@ export async function listApprovals(exec: Executor, options: { limit?: number } 
       left join business_accounts b on b.id = d.business_account_id
       left join profiles pp on pp.id = a.proposed_by
       left join profiles dp on dp.id = a.decided_by
+     where ${options.businessAccountId ? sql`d.business_account_id = ${options.businessAccountId}` : sql`true`}
      order by (a.status = 'proposed') desc, coalesce(a.decided_at, a.proposed_at) desc, a.id
      limit ${limit}
   `);
