@@ -1,97 +1,165 @@
 import Link from "next/link";
-import { AdjustmentStatusBadge, typeLabel } from "@/components/ops/cases/badges";
-import { DecideAdjustment } from "@/components/ops/cases/case-forms";
+import { ApprovalSheet } from "@/components/ops/approval-sheet";
+import { TypeBadge } from "@/components/ops/cases/badges";
+import { CopyId } from "@/components/ops/copy-id";
 import { EmptyState } from "@/components/ops/empty-state";
-import { IdText } from "@/components/ops/id-text";
+import { IdsHeader } from "@/components/ops/ids-header";
 import { PageHeader } from "@/components/ops/page-header";
+import { StatusPill } from "@/components/ops/pill";
 import { Section } from "@/components/ops/section";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
+import { describeReconItems } from "@/lib/ops/recon-items";
 import { listApprovals } from "@/lib/recon/adjustments";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function ApprovalsPage() {
+type Tab = "waiting" | "decided" | "all";
+const TABS: { value: Tab; label: string }[] = [
+  { value: "waiting", label: "Waiting" },
+  { value: "decided", label: "Decided" },
+  { value: "all", label: "All" },
+];
+
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** Corrections to a customer's books, each waiting for (or decided by) a second ops person. */
+export default async function ApprovalsPage({ searchParams }: PageProps<"/ops/approvals">) {
   const { db, session, scope } = await loadOps();
-  const rows = await listApprovals(db, { businessAccountId: scope.customer?.id ?? null });
-  const waiting = rows.filter((r) => r.status === "proposed").length;
+  const params = await searchParams;
+  const tab: Tab = TABS.some((t) => t.value === first(params.status)) ? (first(params.status) as Tab) : "waiting";
+  const openId = first(params.adjustment) ?? null;
+
+  const all = await listApprovals(db, { businessAccountId: scope.customer?.id ?? null });
+  const counts = { waiting: all.filter((r) => r.status === "proposed").length, decided: all.filter((r) => r.status !== "proposed").length, all: all.length };
+  const rows = all.filter((r) => (tab === "all" ? true : tab === "waiting" ? r.status === "proposed" : r.status !== "proposed"));
+  const info = await describeReconItems(db, all.flatMap((r) => (r.externalId ? [r.externalId] : [])));
+  const showCustomer = scope.customer === null;
+
+  const base = tab === "waiting" ? "/ops/approvals" : `/ops/approvals?status=${tab}`;
+  const sheetHref = (id: string) => `${base}${base.includes("?") ? "&" : "?"}adjustment=${encodeURIComponent(id)}`;
+  const open = openId ? all.find((r) => r.id === openId) : undefined;
 
   return (
     <>
       <PageHeader
         title="Approvals"
-        description={`Adjustments need a second ops user: whoever proposed one can't approve or reject it. ${waiting} waiting.`}
+        description="Corrections to a customer's books need a second ops person: whoever proposes one can't approve or reject it. Open one to check it and decide."
       />
-      <Section>
+      <Section className="gap-4">
+        <nav className="flex flex-wrap gap-1 border-b border-[#eceff2] pb-2 text-sm" aria-label="Status">
+          {TABS.map((t) => (
+            <Link
+              key={t.value}
+              href={t.value === "waiting" ? "/ops/approvals" : `/ops/approvals?status=${t.value}`}
+              aria-current={tab === t.value ? "page" : undefined}
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-[#f2f3f5] hover:text-foreground",
+                tab === t.value && "bg-[#f2f3f5] font-medium text-foreground",
+              )}
+            >
+              {t.label} <span className="tabular-nums">({counts[t.value]})</span>
+            </Link>
+          ))}
+        </nav>
+
         {rows.length === 0 ? (
-          <EmptyState title="No adjustments yet" hint="Propose one from a discrepancy's page; it appears here for another ops user to decide." />
+          <EmptyState
+            title={tab === "waiting" ? "Nothing waiting for approval" : "No corrections here"}
+            hint="Corrections are proposed from a discrepancy's page, then wait here for a second ops person."
+          />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Discrepancy</TableHead>
-                <TableHead>Account</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-                <TableHead>Reason</TableHead>
-                <TableHead>Proposed by</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Decision</TableHead>
+                <TableHead>What</TableHead>
+                <TableHead>Problem</TableHead>
+                {showCustomer ? <TableHead>Customer</TableHead> : null}
+                <TableHead className="text-right">Correction</TableHead>
+                <TableHead>Proposed</TableHead>
+                <TableHead className="w-56 text-right">Status</TableHead>
+                <TableHead>
+                  <IdsHeader ids={["object"]} />
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.id} className="align-top">
-                  <TableCell className="grid max-w-56 gap-0.5">
-                    <Link href={`/ops/discrepancies/${row.discrepancyId}`} className="underline underline-offset-2">
-                      {typeLabel(row.discrepancyType)}
-                    </Link>
-                    {row.externalId ? <IdText id={row.externalId} /> : null}
-                    {row.accountName ? <span className="text-xs text-muted-foreground">{row.accountName}</span> : null}
-                  </TableCell>
-                  <TableCell>
-                    <code className="font-mono text-xs">{row.ledgerAccountCode}</code>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Money cents={row.amountCents} signed />
-                  </TableCell>
-                  <TableCell className="max-w-64 text-sm whitespace-normal">{row.reason}</TableCell>
-                  <TableCell className="text-sm">
-                    {row.proposedByEmail ?? row.proposedBy}
-                    <div className="text-xs text-muted-foreground">
-                      <LocalTime iso={row.proposedAt} />
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <AdjustmentStatusBadge status={row.status} />
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {row.status === "proposed" ? (
-                      <DecideAdjustment adjustmentId={row.id} ownProposal={row.proposedBy === session.userId} />
-                    ) : (
-                      <div className="grid gap-0.5">
-                        <span>
-                          {row.status} by {row.decidedByEmail ?? row.decidedBy}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          <LocalTime iso={row.decidedAt} />
-                        </span>
-                        {row.decisionNote ? <span className="text-xs whitespace-normal">{row.decisionNote}</span> : null}
-                        {row.journalId ? (
-                          <Link href={`/ops/ledger/${row.journalId}`} className="text-xs underline underline-offset-2">
-                            Journal #{row.journalId}
-                          </Link>
-                        ) : null}
+              {rows.map((row) => {
+                const d = row.externalId ? info.get(row.externalId) : undefined;
+                const mine = row.proposedBy === session.userId;
+                const selected = row.id === openId;
+                return (
+                  <TableRow key={row.id} className={cn("align-top", selected && "bg-[#fff7ed]")}>
+                    <TableCell className="min-w-52 whitespace-normal">
+                      <Link href={sheetHref(row.id)} scroll={false} className="font-medium hover:text-[#cc4a00]">
+                        {d?.title ?? "Correction"}
+                      </Link>
+                      {d?.counterparty ? <div className="text-xs text-muted-foreground">{d.counterparty}</div> : null}
+                      <Link href={`/ops/discrepancies/${row.discrepancyId}`} className="text-xs text-muted-foreground underline underline-offset-2">
+                        Open case
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <TypeBadge type={row.discrepancyType} />
+                    </TableCell>
+                    {showCustomer ? <TableCell className="text-xs">{row.accountName ?? "—"}</TableCell> : null}
+                    <TableCell className="text-right">
+                      <Money cents={row.amountCents} signed />
+                      <div className="text-xs text-muted-foreground">{row.ledgerAccountCode === "cust_posted" ? "posted balance" : "holds"}</div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <div>{mine ? "You" : (row.proposedByEmail ?? row.proposedBy)}</div>
+                      <div className="text-muted-foreground">
+                        <LocalTime iso={row.proposedAt} withSeconds />
                       </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {row.status === "proposed" ? (
+                        mine ? (
+                          <>
+                            <StatusPill label="Waiting for another reviewer" tone="neutral" />
+                            <div className="mt-1 text-xs text-muted-foreground">You can&apos;t approve your own</div>
+                          </>
+                        ) : (
+                          <>
+                            <StatusPill label="Needs your decision" tone="progress" />
+                            <Link href={sheetHref(row.id)} scroll={false} className="mt-1 block text-xs text-[#cc4a00] underline underline-offset-2">
+                              Review →
+                            </Link>
+                          </>
+                        )
+                      ) : (
+                        <>
+                          <StatusPill label={row.status === "approved" ? "Approved" : "Rejected"} tone={row.status === "approved" ? "done" : "failed"} />
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            by {row.decidedBy === session.userId ? "you" : (row.decidedByEmail ?? row.decidedBy)}
+                          </div>
+                        </>
+                      )}
+                    </TableCell>
+                    <TableCell>{row.externalId ? <CopyId id={row.externalId} label="Object" /> : <span className="text-muted-foreground">—</span>}</TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         )}
       </Section>
+
+      {open ? (
+        <ApprovalSheet
+          row={open}
+          title={open.externalId ? (info.get(open.externalId)?.title ?? null) : null}
+          counterparty={open.externalId ? (info.get(open.externalId)?.counterparty ?? null) : null}
+          closeHref={base}
+          ownProposal={open.proposedBy === session.userId}
+        />
+      ) : null}
     </>
   );
 }

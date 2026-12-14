@@ -4,15 +4,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-/** The ops sections, in order. Each route's page belongs to one ops packet; links work before the page is built. */
+/**
+ * The ops sections, in order, in two groups. Activity is what happened: what Increase told us, what
+ * we recorded, what people did. Checks is the loop that proves the books right and fixes them.
+ */
 export const OPS_NAV_LINKS = [
-  { href: "/ops/events", label: "Events" },
-  { href: "/ops/ledger", label: "Ledger" },
-  { href: "/ops/balances", label: "Balances" },
-  { href: "/ops/reconciliation", label: "Reconciliation" },
-  { href: "/ops/discrepancies", label: "Discrepancies" },
-  { href: "/ops/approvals", label: "Approvals" },
-  { href: "/ops/audit", label: "Audit log" },
+  { href: "/ops/events", label: "Events", group: "Activity" },
+  { href: "/ops/ledger", label: "Ledger", group: "Activity" },
+  { href: "/ops/audit", label: "Audit log", group: "Activity" },
+  { href: "/ops/balances", label: "Balances", group: "Checks" },
+  { href: "/ops/reconciliation", label: "Reconciliation", group: "Checks" },
+  { href: "/ops/discrepancies", label: "Discrepancies", group: "Checks" },
+  { href: "/ops/approvals", label: "Approvals", group: "Checks" },
 ] as const;
 
 export function OpsNav() {

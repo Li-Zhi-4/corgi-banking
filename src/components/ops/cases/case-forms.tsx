@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import {
   type CaseActionState,
   approveAdjustmentAction,
@@ -126,44 +126,64 @@ export function ProposeAdjustmentForm({
   );
 }
 
-/** Approve (optional note) or reject (note required). Disabled for the proposer; the server enforces it anyway. */
-export function DecideAdjustment({ adjustmentId, ownProposal }: { adjustmentId: string; ownProposal: boolean }) {
-  const [approveState, approve, approving] = useCaseAction(approveAdjustmentAction);
-  const [rejectState, reject, rejecting] = useCaseAction(rejectAdjustmentAction);
-  const busy = approving || rejecting;
-  if (ownProposal) {
-    return (
-      <div className="grid gap-1">
-        <div className="flex gap-2">
-          <Button size="sm" disabled className={PRIMARY_ACTION}>
-            Approve
-          </Button>
-          <Button size="sm" variant="outline" disabled>
-            Reject
-          </Button>
-        </div>
-        <span className="text-xs text-muted-foreground">Needs a different ops user</span>
-      </div>
-    );
-  }
+/**
+ * One decision on a proposed correction: Approve or Reject, and one note explaining why (required to
+ * reject). Each choice goes to its own server action, which re-checks that the decider isn't the proposer.
+ */
+export function DecideAdjustment({ adjustmentId }: { adjustmentId: string }) {
+  const [decision, setDecision] = useState<"approve" | "reject">("approve");
+  const [state, formAction, pending] = useCaseAction(async (prev, form) =>
+    form.get("decision") === "reject" ? rejectAdjustmentAction(prev, form) : approveAdjustmentAction(prev, form),
+  );
+  const reject = decision === "reject";
   return (
-    <div className="grid min-w-56 gap-2">
-      <form action={approve} className="grid gap-1">
-        <input type="hidden" name="adjustmentId" value={adjustmentId} />
-        <Input name="note" aria-label="Approval note (optional)" placeholder="Note (optional)" maxLength={1000} />
-        <Button type="submit" size="sm" disabled={busy} className={cn("justify-self-start", PRIMARY_ACTION)}>
-          {approving ? "Approving…" : "Approve"}
-        </Button>
-        <Result state={approveState} />
-      </form>
-      <form action={reject} className="grid gap-1">
-        <input type="hidden" name="adjustmentId" value={adjustmentId} />
-        <Input name="note" aria-label="Rejection note (required)" placeholder="Why reject? (required)" required maxLength={1000} />
-        <Button type="submit" size="sm" variant="outline" disabled={busy} className="justify-self-start">
-          {rejecting ? "Rejecting…" : "Reject"}
-        </Button>
-        <Result state={rejectState} />
-      </form>
-    </div>
+    <form action={formAction} className="grid gap-3">
+      <input type="hidden" name="adjustmentId" value={adjustmentId} />
+      <fieldset className="grid gap-2">
+        <legend className="sr-only">Decision</legend>
+        {(
+          [
+            { value: "approve", label: "Approve", hint: "Post the correction and close the case." },
+            { value: "reject", label: "Reject", hint: "Don't post it. The case stays open." },
+          ] as const
+        ).map((option) => (
+          <label
+            key={option.value}
+            className={cn(
+              "flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm",
+              decision === option.value ? "border-[#cc4a00] bg-[#fff7ed]" : "border-[#e4e4e7]",
+            )}
+          >
+            <input
+              type="radio"
+              name="decision"
+              value={option.value}
+              checked={decision === option.value}
+              onChange={() => setDecision(option.value)}
+              className="mt-0.5 accent-[#cc4a00]"
+            />
+            <span className="grid">
+              <span className="font-medium">{option.label}</span>
+              <span className="text-xs text-muted-foreground">{option.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <div className="grid gap-1">
+        <Label htmlFor="decision-note">{reject ? "Why (required)" : "Why (optional)"}</Label>
+        <textarea
+          id="decision-note"
+          name="note"
+          required={reject}
+          maxLength={1000}
+          className={textareaClass}
+          placeholder={reject ? "What's wrong with this correction?" : "e.g. Checked Increase: it settled −$20.00."}
+        />
+      </div>
+      <Button type="submit" disabled={pending} variant={reject ? "outline" : "default"} className={cn("justify-self-start", !reject && PRIMARY_ACTION)}>
+        {pending ? (reject ? "Rejecting…" : "Approving…") : reject ? "Reject correction" : "Approve correction"}
+      </Button>
+      <Result state={state} />
+    </form>
   );
 }

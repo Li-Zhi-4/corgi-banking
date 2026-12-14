@@ -1,6 +1,7 @@
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { recordAudit } from "@/lib/audit/record";
 import type { Executor, Tx } from "@/lib/db/client";
+import { toNullableInteger } from "@/lib/db/values";
 import { type LedgerAccountCode, adjustments, externalObjects, journalEntries } from "@/lib/db/schema";
 import { getHoldState } from "@/lib/ledger/balances";
 import { postJournal } from "@/lib/ledger/post-journal";
@@ -297,6 +298,9 @@ export interface ApprovalRow extends AdjustmentView {
   objectType: string | null;
   externalId: string | null;
   accountName: string | null;
+  /** From the latest reconciliation run that saw the case: what we had, and what Increase had. */
+  oursCents: number | null;
+  bankCents: number | null;
 }
 
 /** Proposed adjustments first, then decided ones; newest first within each. One customer's, or everyone's. */
@@ -307,12 +311,17 @@ export async function listApprovals(
   const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select a.*, pp.email as proposed_by_email, dp.email as decided_by_email,
-           d.type as discrepancy_type, d.status as discrepancy_status, d.object_type, d.external_id, b.name as account_name
+           d.type as discrepancy_type, d.status as discrepancy_status, d.object_type, d.external_id, b.name as account_name,
+           ri.ours_amount_cents, ri.bank_amount_cents
       from adjustments a
       join discrepancies d on d.id = a.discrepancy_id
       left join business_accounts b on b.id = d.business_account_id
       left join profiles pp on pp.id = a.proposed_by
       left join profiles dp on dp.id = a.decided_by
+      left join lateral (
+        select x.ours_amount_cents, x.bank_amount_cents from reconciliation_items x
+         where x.discrepancy_id = d.id order by x.run_id desc, x.id desc limit 1
+      ) ri on true
      where ${options.businessAccountId ? sql`d.business_account_id = ${options.businessAccountId}` : sql`true`}
      order by (a.status = 'proposed') desc, coalesce(a.decided_at, a.proposed_at) desc, a.id
      limit ${limit}
@@ -325,5 +334,7 @@ export async function listApprovals(
     objectType: r.object_type == null ? null : String(r.object_type),
     externalId: r.external_id == null ? null : String(r.external_id),
     accountName: r.account_name == null ? null : String(r.account_name),
+    oursCents: toNullableInteger(r.ours_amount_cents),
+    bankCents: toNullableInteger(r.bank_amount_cents),
   }));
 }

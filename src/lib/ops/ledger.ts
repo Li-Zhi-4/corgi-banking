@@ -1,6 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { Executor } from "@/lib/db/client";
-import type { LedgerAccountCode } from "@/lib/db/schema";
+import { JOURNAL_KINDS, JOURNAL_SOURCES, type LedgerAccountCode } from "@/lib/db/schema";
+import { kindsMatching } from "@/lib/ops/journal-labels";
 import { toIso, toNullableInteger, toNullableIso, toNullableString, toSafeInteger } from "@/lib/db/values";
 
 /**
@@ -23,6 +24,8 @@ export interface JournalFilters {
   effectiveFrom?: Date;
   /** effective_at <= to */
   effectiveTo?: Date;
+  /** The search bar: matched against the journal number, description, customer, kind, source, IDs and amount. */
+  q?: string;
   page?: number;
   pageSize?: number;
 }
@@ -44,6 +47,8 @@ export interface JournalRow {
   increaseEventId: string | null;
   /** Σ of this journal's cust_posted and cust_holds lines: what it did to the customer's available. */
   customerCents: number;
+  /** For a transfer we sent (its hold or its posting): the recipient, e.g. "Ginger Star ••4395". */
+  payee: string | null;
   relatedJournalId: number | null;
   correctsJournalId: number | null;
   adjustmentId: string | null;
@@ -61,6 +66,37 @@ export interface JournalList {
 /** LIKE treats % and _ as wildcards; IDs contain underscores, so escape them for a literal prefix. */
 function likePrefix(value: string): string {
   return `${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * The recipient of the transfer a journal belongs to: the journal's object is the transfer's hold
+ * (source ach_transfer_instruction) or its Transaction (ach_transfer_intention / _return / _rejection),
+ * both of which name the transfer.
+ */
+const JOURNAL_PAYEE = sql`(select coalesce(x.institution_name, x.holder_name) || coalesce(' ••' || x.mask, '')
+    from external_objects m
+    join outbound_payments p
+      on p.increase_ach_transfer_id = m.payload -> 'source' -> (m.payload -> 'source' ->> 'category') ->> 'transfer_id'
+    join external_accounts x on x.id = p.external_account_id
+   where m.provider = 'increase' and m.external_id = j.external_object_id
+   limit 1)`;
+
+/**
+ * Everything a ledger row shows, as one string for the search bar: "#54", the description, the
+ * customer, kind and source, the external object, idempotency key and event IDs, and the customer
+ * amount written "$96.00" and "96.00" (and "2,400.00" / "2400.00").
+ */
+const JOURNAL_SEARCH_TEXT = sql`concat_ws(' ',
+  '#' || j.id::text, j.description, ${JOURNAL_PAYEE},
+  (select b2.name from business_accounts b2 where b2.id = j.business_account_id),
+  j.kind, j.source, j.external_object_type, j.external_object_id, j.idempotency_key, j.increase_event_id,
+  (select '$' || to_char(abs(coalesce(sum(l.amount_cents), 0)) / 100.0, 'FM999,999,999,990.00') || ' ' ||
+          to_char(abs(coalesce(sum(l.amount_cents), 0)) / 100.0, 'FM999999999990.00')
+     from ledger_lines l where l.journal_id = j.id and l.ledger_account_code in ('cust_posted', 'cust_holds')))`;
+
+/** `%text%` for ILIKE, with the wildcards in the user's text escaped. */
+function likeContains(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
 function badgesOf(r: {
@@ -93,6 +129,7 @@ function toJournalRow(r: Record<string, unknown>): JournalRow {
     idempotencyKey: String(r.idempotency_key),
     increaseEventId: toNullableString(r.increase_event_id),
     customerCents: toSafeInteger(r.customer_cents),
+    payee: toNullableString(r.payee),
     relatedJournalId: toNullableInteger(r.related_journal_id),
     correctsJournalId: toNullableInteger(r.corrects_journal_id),
     adjustmentId: toNullableString(r.adjustment_id),
@@ -106,7 +143,8 @@ const JOURNAL_COLUMNS = sql`
   j.description, j.external_object_type, j.external_object_id, j.idempotency_key, j.increase_event_id,
   j.related_journal_id, j.corrects_journal_id, j.adjustment_id, j.fault_injected,
   coalesce((select sum(l.amount_cents) from ledger_lines l
-             where l.journal_id = j.id and l.ledger_account_code in ('cust_posted', 'cust_holds')), 0) as customer_cents
+             where l.journal_id = j.id and l.ledger_account_code in ('cust_posted', 'cust_holds')), 0) as customer_cents,
+  ${JOURNAL_PAYEE} as payee
 `;
 
 export async function listJournals(exec: Executor, filters: JournalFilters): Promise<JournalList> {
@@ -121,6 +159,12 @@ export async function listJournals(exec: Executor, filters: JournalFilters): Pro
   if (filters.faultInjected !== undefined) where.push(sql`j.fault_injected = ${filters.faultInjected}`);
   if (filters.effectiveFrom) where.push(sql`j.effective_at >= ${filters.effectiveFrom.toISOString()}::timestamptz`);
   if (filters.effectiveTo) where.push(sql`j.effective_at <= ${filters.effectiveTo.toISOString()}::timestamptz`);
+  if (filters.q?.trim()) {
+    // The row's text, or a kind whose title matches ("hold placed" finds hold_placed).
+    const kinds = kindsMatching(filters.q);
+    const byKind = kinds.length ? sql` or j.kind in (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})` : sql``;
+    where.push(sql`(${JOURNAL_SEARCH_TEXT} ilike ${likeContains(filters.q.trim())}${byKind})`);
+  }
   const whereSql = sql.join(where, sql` and `);
 
   const [count] = await exec.execute<{ n: string }>(sql`select count(*) as n from journal_entries j where ${whereSql}`);
@@ -285,4 +329,49 @@ export async function listBusinessAccounts(
     increaseAccountId: String(r.increase_account_id),
     openedAt: toIso(r.opened_at),
   }));
+}
+
+/** The transfer recipient of each journal that has one ("Ginger Star ••4395"), by journal ID. */
+export async function journalPayees(exec: Executor, journalIds: number[]): Promise<Map<number, string>> {
+  if (journalIds.length === 0) return new Map();
+  const rows = await exec.execute<Record<string, unknown>>(sql`
+    select j.id, ${JOURNAL_PAYEE} as payee
+      from journal_entries j
+     where j.id in (${sql.join([...new Set(journalIds)].map((id) => sql`${id}`), sql`, `)})
+  `);
+  const out = new Map<number, string>();
+  for (const r of rows) if (typeof r.payee === "string" && r.payee) out.set(toSafeInteger(r.id), r.payee);
+  return out;
+}
+
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function param(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw && raw.trim() !== "" ? raw.trim() : undefined;
+}
+
+function isoParam(value: string | string[] | undefined): Date | undefined {
+  const raw = param(value);
+  const d = raw ? new Date(raw) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : undefined;
+}
+
+/** The Ledger page's URL filters. `businessAccountId` comes from the sidebar's customer switcher. */
+export function parseJournalFilters(params: SearchParams, businessAccountId: string): JournalFilters {
+  const kind = param(params.kind);
+  const source = param(params.source);
+  const fault = param(params.fault);
+  return {
+    businessAccountId,
+    kind: kind && (JOURNAL_KINDS as readonly string[]).includes(kind) ? kind : undefined,
+    source: source && (JOURNAL_SOURCES as readonly string[]).includes(source) ? source : undefined,
+    externalId: param(params.externalId),
+    idempotencyKeyPrefix: param(params.key),
+    faultInjected: fault === "yes" ? true : fault === "no" ? false : undefined,
+    effectiveFrom: isoParam(params.from),
+    effectiveTo: isoParam(params.to),
+    q: param(params.q),
+    page: Number(param(params.page) ?? "1") || 1,
+  };
 }

@@ -22,6 +22,9 @@ export interface RunRow {
   summary: ReconSummary | null;
   /** A failed run's message. */
   error: string | null;
+  /** The cases this run reported (its items' cases, and balance cases it saw), and how many are still open now. */
+  cases: number;
+  openCases: number;
 }
 
 export interface RunItemRow {
@@ -36,7 +39,14 @@ export interface RunItemRow {
   discrepancyId: string | null;
   discrepancyType: string | null;
   discrepancyStatus: string | null;
+  /** How the case was closed (re-synced, adjusted, explained, cleared), once it is. */
+  discrepancyResolution: string | null;
 }
+
+// A run's cases: those its items opened or saw, and the customer's balance cases it saw (they have no item).
+const caseOfRun = sql`(d.id in (select ri.discrepancy_id from reconciliation_items ri where ri.run_id = ${reconciliationRuns.id})
+  or (d.type = 'balance_difference' and d.business_account_id = ${reconciliationRuns.businessAccountId}
+      and d.first_run_id <= ${reconciliationRuns.id} and d.last_seen_run_id >= ${reconciliationRuns.id}))`;
 
 const runColumns = {
   id: reconciliationRuns.id,
@@ -51,6 +61,8 @@ const runColumns = {
   oursLedgerCents: reconciliationRuns.oursLedgerCents,
   oursAvailableCents: reconciliationRuns.oursAvailableCents,
   summary: reconciliationRuns.summary,
+  cases: sql<number>`(select count(*) from discrepancies d where ${caseOfRun})`.mapWith(Number),
+  openCases: sql<number>`(select count(*) from discrepancies d where d.status <> 'resolved' and ${caseOfRun})`.mapWith(Number),
 };
 
 type RawRun = Omit<RunRow, "summary" | "error"> & { summary: unknown };
@@ -98,6 +110,7 @@ export async function getRunItems(exec: Executor, runId: number): Promise<RunIte
       discrepancyId: reconciliationItems.discrepancyId,
       discrepancyType: discrepancies.type,
       discrepancyStatus: discrepancies.status,
+      discrepancyResolution: discrepancies.resolution,
     })
     .from(reconciliationItems)
     .leftJoin(discrepancies, eq(discrepancies.id, reconciliationItems.discrepancyId))

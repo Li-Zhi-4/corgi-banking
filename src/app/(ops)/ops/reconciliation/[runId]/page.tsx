@@ -1,36 +1,38 @@
+import { CircleAlert, CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CaseStatusBadge } from "@/components/ops/cases/badges";
+import { CopyId } from "@/components/ops/copy-id";
 import { EmptyState } from "@/components/ops/empty-state";
-import { IdText } from "@/components/ops/id-text";
+import { IdsHeader } from "@/components/ops/ids-header";
+import { InfoAccordion } from "@/components/ops/info-accordion";
 import { PageHeader } from "@/components/ops/page-header";
+import { StatusPill } from "@/components/ops/pill";
+import { RESULT_LABELS, ResultBadge, RunStatusBadge } from "@/components/ops/recon/badges";
 import { Section } from "@/components/ops/section";
-import { CheckMark, RESULT_LABELS, ResultBadge, RunStatusBadge } from "@/components/ops/recon/badges";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ops/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { loadOps } from "@/lib/ops/load";
+import { describeReconItems } from "@/lib/ops/recon-items";
 import { getRun, getRunItems, parseResultFilter } from "@/lib/recon/runs";
-import { IN_FLIGHT_SECONDS, RECON_RESULTS } from "@/lib/recon/types";
+import { IN_FLIGHT_SECONDS, RECON_RESULTS, type ReconResult } from "@/lib/recon/types";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const TILES = [
-  ["matched", "Matched"],
-  ["missing_in_ledger", "Missing"],
-  ["amount_mismatch", "Mismatched"],
-  ["timing", "Timing"],
-  ["missing_at_bank", "Phantom"],
-  ["status_mismatch", "Status"],
-  ["unmapped", "Unmapped"],
-] as const;
+const PROBLEMS: ReconResult[] = ["missing_in_ledger", "missing_at_bank", "amount_mismatch", "status_mismatch"];
 
-const OBJECT_LABELS: Record<string, string> = { transaction: "Transaction", pending_transaction: "Pending Transaction" };
+/** A hold's status in words: Increase's pending/complete, our active/complete. */
+function holdState(status: string | null): string | null {
+  if (!status) return null;
+  if (status === "pending" || status === "active") return "open";
+  if (status === "complete") return "closed";
+  return status.replace(/_/g, " ");
+}
 
 export default async function ReconciliationRunPage({ params, searchParams }: PageProps<"/ops/reconciliation/[runId]">) {
-  const { db } = await loadOps();
+  const { db, scope } = await loadOps();
   const { runId: raw } = await params;
   const runId = Number(raw);
   if (!Number.isSafeInteger(runId) || runId <= 0) notFound();
@@ -39,146 +41,227 @@ export default async function ReconciliationRunPage({ params, searchParams }: Pa
   const filter = parseResultFilter((await searchParams).result);
   const allItems = await getRunItems(db, runId);
   const items = filter ? allItems.filter((i) => i.result === filter) : allItems;
+  const info = await describeReconItems(db, allItems.flatMap((i) => (i.externalId ? [i.externalId] : [])));
   const counts = new Map(RECON_RESULTS.map((r) => [r, allItems.filter((i) => i.result === r).length]));
   const rerunAfter = new Date(run.startedAt.getTime() + IN_FLIGHT_SECONDS * 1000).toISOString();
+  const customerName = (run.businessAccountId && scope.customers.find((c) => c.id === run.businessAccountId)?.name) ?? "Archived account";
+
+  const problems = PROBLEMS.reduce((n, r) => n + (counts.get(r) ?? 0), 0);
+  const timing = counts.get("timing") ?? 0;
+  const balanceOk = run.summary ? run.summary.balance.ledgerOk && run.summary.balance.availableOk : true;
+  const allGood = run.status === "completed" && problems === 0 && balanceOk;
+  // What the run found stays as found; its cases may have been closed since.
+  const openProblems = allItems.filter((i) => PROBLEMS.includes(i.result) && i.discrepancyStatus !== "resolved").length;
+  const resolvedSince = !allGood && run.cases > 0 && run.openCases === 0;
+  const someResolved = !allGood && !resolvedSince && run.cases > run.openCases;
 
   return (
     <>
       <PageHeader
-        title={`Reconciliation run #${run.id}`}
-        description={
-          <>
-            <RunStatusBadge status={run.status} /> · started <LocalTime iso={run.startedAt.toISOString()} withSeconds /> by{" "}
-            {run.triggeredByName ?? "System"} · cutoff <LocalTime iso={run.cutoffAt.toISOString()} withSeconds />
-          </>
-        }
-        actions={
-          <Link href="/ops/reconciliation" className="text-sm underline underline-offset-2">
-            All runs
+        back={
+          <Link href="/ops/reconciliation" className="underline underline-offset-2">
+            ← Reconciliation
           </Link>
+        }
+        title={`Run #${run.id} · ${customerName}`}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            Checked everything up to <LocalTime iso={run.cutoffAt.toISOString()} withSeconds /> · run by {run.triggeredByName ?? "System"}{" "}
+            <RunStatusBadge status={run.status} />
+          </span>
         }
       />
 
       {run.error ? (
         <Section>
-          <Card className="border-destructive">
-            <CardHeader>
-              <CardTitle>This run failed</CardTitle>
-              <CardDescription className="font-mono text-xs break-all">{run.error}</CardDescription>
-            </CardHeader>
-            <CardContent className="text-sm text-muted-foreground">Nothing was recorded for it. Run again from Reconciliation.</CardContent>
-          </Card>
-        </Section>
-      ) : null}
-
-      {run.summary ? (
-        <Section>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-            {TILES.map(([key, label]) => (
-              <Card key={key} size="sm">
-                <CardHeader>
-                  <CardDescription>{label}</CardDescription>
-                  <CardTitle className={cn("text-2xl tabular-nums", key !== "matched" && key !== "timing" && run.summary![key] > 0 && "text-[#b91c1c]")}>
-                    {run.summary![key]}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-            ))}
+          <div role="alert" className="rounded-xl border border-[#fecdca] bg-[#fef3f2] p-4 text-sm text-[#b42318]">
+            <div className="font-medium">This run failed, so nothing was recorded for it.</div>
+            <p className="mt-1 font-mono text-xs break-all">{run.error}</p>
+            <p className="mt-1">Run again from Reconciliation.</p>
           </div>
         </Section>
       ) : null}
 
       {run.summary ? (
-        <Section title="Balance check">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Figure</TableHead>
-                <TableHead className="text-right">Ours</TableHead>
-                <TableHead className="text-right">Increase</TableHead>
-                <TableHead>Agrees</TableHead>
-                <TableHead className="text-right">Difference (ours − Increase)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <BalanceRow
-                label="Ledger balance at the cutoff"
-                hint="vs Increase current_balance at the cutoff"
-                ours={run.oursLedgerCents}
-                bank={run.bankCurrentCents}
-                ok={run.summary.balance.ledgerOk}
-              />
-              <BalanceRow
-                label="Available balance now"
-                hint="vs Increase available_balance now (a past available isn't historical)"
-                ours={run.oursAvailableCents}
-                bank={run.bankAvailableCents}
-                ok={run.summary.balance.availableOk}
-              />
-            </TableBody>
-          </Table>
-          {!(run.summary.balance.ledgerOk && run.summary.balance.availableOk) ? (
-            <p className="text-xs text-muted-foreground">
-              A balance difference opens its own case only when every item matched; otherwise the items above explain it.
-            </p>
-          ) : null}
+        <Section className="gap-4">
+          <div
+            role="status"
+            className={cn(
+              "flex items-start gap-3 rounded-xl border p-4 text-sm",
+              allGood
+                ? "border-[#abefc6] bg-[#ecfdf3] text-[#067647]"
+                : resolvedSince
+                  ? "border-[#e4e4e7] bg-[#fafafa] text-foreground"
+                  : "border-[#fecdca] bg-[#fef3f2] text-[#b42318]",
+            )}
+          >
+            {allGood ? (
+              <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+            ) : resolvedSince ? (
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-[#067647]" aria-hidden />
+            ) : (
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            )}
+            <div>
+              <div className="font-medium">
+                {allGood
+                  ? `All ${allItems.length - timing} items match the bank`
+                  : resolvedSince
+                    ? `${problems > 0 ? `${problems} item${problems === 1 ? "" : "s"} needed attention` : "A balance didn't match"} · all resolved since`
+                    : problems > 0
+                      ? `${openProblems || problems} item${(openProblems || problems) === 1 ? "" : "s"} ${(openProblems || problems) === 1 ? "needs" : "need"} attention${someResolved ? ` · ${run.cases - run.openCases} of ${run.cases} resolved since` : ""}`
+                      : "The items match, but a balance doesn't"}
+              </div>
+              <div className="opacity-90">
+                {allGood
+                  ? "Every transaction and hold Increase has for this customer agrees with our books, and so do the balances."
+                  : resolvedSince
+                    ? "This run still shows what it found at its cutoff; every case it opened has since been closed. Run reconciliation again to confirm everything matches now."
+                    : problems > 0
+                    ? "Each one has opened a case in Discrepancies. Open it from the Result column."
+                    : "See the balance check below; it opens its own case in Discrepancies."}
+                {timing > 0 ? (
+                  <>
+                    {" "}
+                    {timing} too recent to judge: run again after <LocalTime iso={rerunAfter} />.
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <InfoAccordion
+            title="Balance check"
+            description="Our balances against Increase's for this run."
+            result={balanceOk ? <StatusPill label="Matches ✓" tone="done" /> : <StatusPill label="Different" tone="failed" />}
+          >
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Figure</TableHead>
+                  <TableHead className="text-right">Ours</TableHead>
+                  <TableHead className="text-right">Increase</TableHead>
+                  <TableHead className="w-40 text-right">Result</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <BalanceRow
+                  label="Ledger balance"
+                  hint="at the cutoff"
+                  ours={run.oursLedgerCents}
+                  bank={run.bankCurrentCents}
+                  ok={run.summary.balance.ledgerOk}
+                />
+                <BalanceRow
+                  label="Available"
+                  hint="when the run finished (Increase keeps no history of it)"
+                  ours={run.oursAvailableCents}
+                  bank={run.bankAvailableCents}
+                  ok={run.summary.balance.availableOk}
+                />
+              </TableBody>
+            </Table>
+          </InfoAccordion>
         </Section>
       ) : null}
 
       {run.status === "completed" ? (
-        <Section title="Items">
-          {(counts.get("timing") ?? 0) > 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Timing items are too recent to judge (created after the cutoff, or an event for them is still being processed); run again
-              after <LocalTime iso={rerunAfter} />.
-            </p>
-          ) : null}
+        <Section title="Items" description="Every transaction and hold Increase has for this customer, paired with our journals by its Increase ID.">
           <nav className="flex flex-wrap gap-2 text-sm" aria-label="Filter by result">
             <FilterLink href={`/ops/reconciliation/${run.id}`} active={!filter} label={`All (${allItems.length})`} />
-            {RECON_RESULTS.map((r) => (
+            {RECON_RESULTS.filter((r) => (counts.get(r) ?? 0) > 0 || filter === r).map((r) => (
               <FilterLink key={r} href={`/ops/reconciliation/${run.id}?result=${r}`} active={filter === r} label={`${RESULT_LABELS[r]} (${counts.get(r) ?? 0})`} />
             ))}
           </nav>
           {items.length === 0 ? (
-            <EmptyState title={filter ? "No items with this result" : "Nothing to compare"} hint={filter ? undefined : "Neither side has any Transactions or Pending Transactions."} />
+            <EmptyState title={filter ? "No items with this result" : "Nothing to compare"} hint={filter ? undefined : "Neither side has any transactions or holds."} />
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Object</TableHead>
-                  <TableHead>ID</TableHead>
+                  <TableHead>What</TableHead>
                   <TableHead className="text-right">Ours</TableHead>
                   <TableHead className="text-right">Increase</TableHead>
-                  <TableHead>Our status</TableHead>
-                  <TableHead>Increase status</TableHead>
-                  <TableHead>Result</TableHead>
-                  <TableHead>Case</TableHead>
+                  <TableHead>When</TableHead>
+                  <TableHead className="w-44 text-right">Result</TableHead>
+                  <TableHead>
+                    <IdsHeader ids={["object"]} />
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>{item.objectType ? (OBJECT_LABELS[item.objectType] ?? item.objectType) : "Journal (no Increase ID)"}</TableCell>
-                    <TableCell>{item.externalId ? <IdText id={item.externalId} /> : "—"}</TableCell>
-                    <TableCell className="text-right">{item.oursAmountCents === null ? <None label="no journal" /> : <Money cents={item.oursAmountCents} />}</TableCell>
-                    <TableCell className="text-right">{item.bankAmountCents === null ? <None label="not at Increase" /> : <Money cents={item.bankAmountCents} />}</TableCell>
-                    <TableCell>{item.oursStatus ?? "—"}</TableCell>
-                    <TableCell>{item.bankStatus ?? "—"}</TableCell>
-                    <TableCell>
-                      <ResultBadge result={item.result} />
-                    </TableCell>
-                    <TableCell>
-                      {item.discrepancyId ? (
-                        <Link href={`/ops/discrepancies/${item.discrepancyId}`} className="inline-flex items-center gap-1 underline underline-offset-2">
-                          {item.discrepancyType === "unmapped" ? "Unmapped" : "Open case"}
-                          {item.discrepancyStatus ? <CaseStatusBadge status={item.discrepancyStatus} /> : null}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {items.map((item) => {
+                  const d = item.externalId ? info.get(item.externalId) : undefined;
+                  const isHold = item.objectType === "pending_transaction";
+                  return (
+                    <TableRow key={item.id} className="align-top">
+                      <TableCell className="min-w-56 whitespace-normal">
+                        <div className="font-medium" title={item.objectType ?? undefined}>
+                          {d?.title ??
+                            (!item.externalId
+                              ? "Journal with no Increase ID"
+                              : isHold
+                                ? "Hold we never received"
+                                : "Transaction we never received")}
+                          {isHold && holdState(item.bankStatus) ? <span className="font-normal text-muted-foreground"> · {holdState(item.bankStatus)}</span> : null}
+                        </div>
+                        {d?.counterparty ? <div className="text-xs text-muted-foreground">{d.counterparty}</div> : null}
+                        <div className="text-xs text-muted-foreground">
+                          {d && d.journalIds.length ? (
+                            <>
+                              {d.journalIds.length === 1 ? "Journal " : "Journals "}
+                              {d.journalIds.map((id, i) => (
+                                <span key={id}>
+                                  {i > 0 ? ", " : null}
+                                  <Link href={`/ops/ledger/${id}`} className="underline underline-offset-2">
+                                    #{id}
+                                  </Link>
+                                </span>
+                              ))}
+                            </>
+                          ) : (
+                            "No journal of ours"
+                          )}
+                          {isHold && d?.firstHeldCents ? (
+                            <>
+                              {" "}
+                              · first held <Money cents={d.firstHeldCents} />
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {item.oursAmountCents === null ? <None label="nothing" /> : <Money cents={item.oursAmountCents} signed />}
+                        {isHold ? <div className="text-xs text-muted-foreground">still held{holdState(item.oursStatus) ? `, ${holdState(item.oursStatus)}` : ""}</div> : null}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {item.bankAmountCents === null ? <None label="nothing" /> : <Money cents={item.bankAmountCents} signed />}
+                        {isHold ? <div className="text-xs text-muted-foreground">still held{holdState(item.bankStatus) ? `, ${holdState(item.bankStatus)}` : ""}</div> : null}
+                      </TableCell>
+                      <TableCell className="text-xs">{d?.at ? <LocalTime iso={d.at} withSeconds /> : "—"}</TableCell>
+                      <TableCell className="text-right">
+                        <ResultBadge result={item.result} />
+                        {item.discrepancyId ? (
+                          item.discrepancyStatus === "resolved" ? (
+                            <div className="mt-1 text-xs">
+                              <Link href={`/ops/discrepancies/${item.discrepancyId}`} className="text-[#067647] underline underline-offset-2">
+                                ✓ Resolved since{item.discrepancyResolution ? ` · ${resolutionLabel(item.discrepancyResolution)}` : ""}
+                              </Link>
+                            </div>
+                          ) : (
+                            <div className="mt-1 flex items-center justify-end gap-1 text-xs">
+                              <Link href={`/ops/discrepancies/${item.discrepancyId}`} className="underline underline-offset-2">
+                                {item.discrepancyType === "unmapped" ? "Unmapped case" : "Open case"}
+                              </Link>
+                              {item.discrepancyStatus ? <CaseStatusBadge status={item.discrepancyStatus} /> : null}
+                            </div>
+                          )
+                        ) : null}
+                      </TableCell>
+                      <TableCell>{item.externalId ? <CopyId id={item.externalId} label="Object" /> : <span className="text-muted-foreground">—</span>}</TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}
@@ -192,15 +275,24 @@ function BalanceRow({ label, hint, ours, bank, ok }: { label: string; hint: stri
   return (
     <TableRow>
       <TableCell>
-        <div>{label}</div>
-        <div className="text-xs text-muted-foreground">{hint}</div>
+        {label} <span className="text-xs text-muted-foreground">{hint}</span>
       </TableCell>
       <TableCell className="text-right">{ours === null ? "—" : <Money cents={ours} />}</TableCell>
       <TableCell className="text-right">{bank === null ? "—" : <Money cents={bank} />}</TableCell>
-      <TableCell>
-        <CheckMark ok={ok} />
+      <TableCell className="text-right">
+        {ok ? (
+          <StatusPill label="Match ✓" tone="done" />
+        ) : (
+          <span className="inline-flex items-center gap-2">
+            {ours !== null && bank !== null ? (
+              <span className="text-xs text-[#b42318]">
+                off by <Money cents={ours - bank} signed />
+              </span>
+            ) : null}
+            <StatusPill label="Different" tone="failed" />
+          </span>
+        )}
       </TableCell>
-      <TableCell className="text-right">{ours === null || bank === null || ok ? "—" : <Money cents={ours - bank} signed />}</TableCell>
     </TableRow>
   );
 }
@@ -210,7 +302,10 @@ function FilterLink({ href, active, label }: { href: string; active: boolean; la
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={cn("rounded-full border border-[#eceff2] px-2.5 py-0.5", active ? "border-[#d4d4d8] bg-[#f2f3f5] font-medium" : "text-muted-foreground hover:bg-[#f7f8f9] hover:text-foreground")}
+      className={cn(
+        "rounded-full border border-[#eceff2] px-2.5 py-0.5",
+        active ? "border-[#d4d4d8] bg-[#f2f3f5] font-medium" : "text-muted-foreground hover:bg-[#f7f8f9] hover:text-foreground",
+      )}
     >
       {label}
     </Link>
@@ -219,4 +314,9 @@ function FilterLink({ href, active, label }: { href: string; active: boolean; la
 
 function None({ label }: { label: string }) {
   return <span className="text-xs text-muted-foreground">{label}</span>;
+}
+
+/** How a case was closed, in words: "re-synced", "adjusted", "explained", "cleared". */
+function resolutionLabel(resolution: string): string {
+  return resolution === "resynced" ? "re-synced" : resolution.replace(/_/g, " ");
 }

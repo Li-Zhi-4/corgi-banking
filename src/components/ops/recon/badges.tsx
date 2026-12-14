@@ -3,11 +3,11 @@ import type { ReconResult } from "@/lib/recon/types";
 
 export const RESULT_LABELS: Record<ReconResult, string> = {
   matched: "Matched",
-  missing_in_ledger: "Missing in ledger",
-  missing_at_bank: "Phantom (missing at bank)",
-  amount_mismatch: "Amount mismatch",
-  status_mismatch: "Status mismatch",
-  timing: "Timing",
+  missing_in_ledger: "Missing from our books",
+  missing_at_bank: "Not at the bank",
+  amount_mismatch: "Amount differs",
+  status_mismatch: "Status differs",
+  timing: "Too recent to judge",
 };
 
 // Matched is done; timing is still settling (progress); every real difference is red.

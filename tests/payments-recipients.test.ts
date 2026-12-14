@@ -5,6 +5,9 @@ import { getCurrentAccount } from "@/lib/accounts/current";
 import { getHistory } from "@/lib/activity/history";
 import { auditLog, externalAccounts } from "@/lib/db/schema";
 import { getBalances } from "@/lib/ledger/balances";
+import { journalTitle } from "@/lib/ops/journal-labels";
+import { journalPayees, listJournals } from "@/lib/ops/ledger";
+import { describeReconItems } from "@/lib/ops/recon-items";
 import { getLinkedAccounts, linkedLabel } from "@/lib/payments/link-bank";
 import { addRecipient, isValidRoutingNumber, parseAddRecipient } from "@/lib/payments/recipients";
 import { sendPayment } from "@/lib/payments/send";
@@ -76,5 +79,22 @@ describe("Add recipient", () => {
     expect({ ledger: b.ledgerCents, available: b.availableCents }).toEqual({ ledger: 50000, available: 47500 });
     const row = (await getHistory(e.db.db, account!.id)).find((r) => r.kind === "ach_out");
     expect(row).toMatchObject({ description: "Transfer to Maple Roasters ••4321", status: "Hold", heldCents: -2500 });
+
+    // The ops Ledger names the recipient on the transfer's hold, and finds it by title or name.
+    const hold = await listJournals(e.db.db, { businessAccountId: account!.id, q: "hold placed" });
+    expect(hold.rows.map((r) => [journalTitle(r.kind), r.payee, r.customerCents])).toEqual([["Hold placed", "Maple Roasters ••4321", -2500]]);
+    expect((await listJournals(e.db.db, { businessAccountId: account!.id, q: "maple" })).rows.map((r) => r.id)).toEqual([hold.rows[0].id]);
+    expect(await journalPayees(e.db.db, [hold.rows[0].id, 999_999])).toEqual(new Map([[hold.rows[0].id, "Maple Roasters ••4321"]]));
+
+    // Reconciliation names the hold, its recipient, our journal and how much it first held.
+    const holdId = hold.rows[0].externalObjectId!;
+    const described = await describeReconItems(e.db.db, [holdId, "not_a_known_id"]);
+    expect(described.get(holdId)).toMatchObject({
+      title: "Hold",
+      counterparty: "Maple Roasters ••4321",
+      journalIds: [hold.rows[0].id],
+      firstHeldCents: 2500,
+    });
+    expect(described.get("not_a_known_id")).toMatchObject({ title: null, journalIds: [], firstHeldCents: null });
   });
 });

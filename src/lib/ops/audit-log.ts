@@ -1,5 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { Executor } from "@/lib/db/client";
+import { type AuditSummary, actionsMatching, summarizeAudit } from "@/lib/ops/audit-labels";
 import { toIso, toNullableString, toSafeInteger } from "@/lib/db/values";
 
 /**
@@ -16,6 +17,8 @@ export interface AuditFilters {
   action?: string;
   targetType?: string;
   targetId?: string;
+  /** Free text: who, what happened, customer, target, or anything in the before/after snapshots. */
+  q?: string;
   /** 1-based. */
   page?: number;
 }
@@ -35,6 +38,7 @@ export function parseAuditFilters(params: SearchParams): AuditFilters {
     action: first(params.action),
     targetType: first(params.targetType),
     targetId: first(params.targetId),
+    q: first(params.q),
     page: Number.isInteger(page) && page > 1 ? page : 1,
   };
 }
@@ -45,6 +49,7 @@ export function auditFilterQuery(filters: AuditFilters, extra: { page?: number }
   if (filters.action) params.set("action", filters.action);
   if (filters.targetType) params.set("targetType", filters.targetType);
   if (filters.targetId) params.set("targetId", filters.targetId);
+  if (filters.q) params.set("q", filters.q);
   if (extra.page && extra.page > 1) params.set("page", String(extra.page));
   const query = params.toString();
   return query ? `?${query}` : "";
@@ -60,6 +65,9 @@ export interface AuditRow {
   targetId: string | null;
   before: unknown;
   after: unknown;
+  /** The customer the row is about, when it is about one. */
+  customerName: string | null;
+  summary: AuditSummary;
 }
 
 export interface AuditList {
@@ -86,6 +94,27 @@ const auditCustomer = sql`(case a.target_type
                               where e.increase_event_id = a.target_id limit 1)
 end)`;
 
+const AUDIT_COLUMNS = sql`a.id, a.at, p.email, a.actor_role, a.action, a.target_type, a.target_id, a.before, a.after, c.name as customer_name
+      from audit_log a
+      left join profiles p on p.id = a.actor_id
+      left join business_accounts c on c.id::text = ${auditCustomer}`;
+
+function toAuditRow(r: Record<string, unknown>): AuditRow {
+  return {
+    id: toSafeInteger(r.id),
+    at: toIso(r.at),
+    actorEmail: toNullableString(r.email),
+    actorRole: toNullableString(r.actor_role),
+    action: String(r.action),
+    targetType: toNullableString(r.target_type),
+    targetId: toNullableString(r.target_id),
+    before: r.before ?? null,
+    after: r.after ?? null,
+    customerName: toNullableString(r.customer_name),
+    summary: summarizeAudit(String(r.action), r.before ?? null, r.after ?? null),
+  };
+}
+
 /** `businessAccountId` comes from the sidebar's customer switcher, not the URL. */
 export async function listAuditLog(exec: Executor, filters: AuditFilters & { businessAccountId?: string | null } = {}): Promise<AuditList> {
   const page = filters.page && filters.page > 1 ? filters.page : 1;
@@ -95,27 +124,20 @@ export async function listAuditLog(exec: Executor, filters: AuditFilters & { bus
   if (filters.action) conditions.push(sql`a.action like ${`${filters.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
   if (filters.targetType) conditions.push(sql`a.target_type = ${filters.targetType}`);
   if (filters.targetId) conditions.push(sql`a.target_id = ${filters.targetId}`);
+  if (filters.q) {
+    const like = `%${filters.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const actions = actionsMatching(filters.q);
+    const byTitle = actions.length ? sql` or a.action in (${sql.join(actions.map((x) => sql`${x}`), sql`, `)})` : sql``;
+    conditions.push(sql`(concat_ws(' ', p.email, a.actor_role, a.action, a.target_type, a.target_id, c.name, a.before::text, a.after::text)
+      ilike ${like}${byTitle})`);
+  }
   const rows = await exec.execute<Record<string, unknown>>(sql`
-    select a.id, a.at, p.email, a.actor_role, a.action, a.target_type, a.target_id, a.before, a.after
-      from audit_log a
-      left join profiles p on p.id = a.actor_id
+    select ${AUDIT_COLUMNS}
      where ${sql.join(conditions, sql` and `)}
      order by a.at desc, a.id desc
      limit ${AUDIT_PAGE_SIZE + 1} offset ${(page - 1) * AUDIT_PAGE_SIZE}
   `);
-  const mapped = rows.map(
-    (r): AuditRow => ({
-      id: toSafeInteger(r.id),
-      at: toIso(r.at),
-      actorEmail: toNullableString(r.email),
-      actorRole: toNullableString(r.actor_role),
-      action: String(r.action),
-      targetType: toNullableString(r.target_type),
-      targetId: toNullableString(r.target_id),
-      before: r.before ?? null,
-      after: r.after ?? null,
-    }),
-  );
+  const mapped = rows.map(toAuditRow);
   return { rows: mapped.slice(0, AUDIT_PAGE_SIZE), page, pageSize: AUDIT_PAGE_SIZE, hasMore: mapped.length > AUDIT_PAGE_SIZE };
 }
 
@@ -163,4 +185,11 @@ export function auditTargetHref(targetType: string | null, targetId: string | nu
     default:
       return null;
   }
+}
+
+/** One audit row, for its details page; null when there is none. */
+export async function getAuditRow(exec: Executor, id: number): Promise<AuditRow | null> {
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  const rows = await exec.execute<Record<string, unknown>>(sql`select ${AUDIT_COLUMNS} where a.id = ${id}`);
+  return rows[0] ? toAuditRow(rows[0]) : null;
 }

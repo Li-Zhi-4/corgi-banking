@@ -61,7 +61,7 @@ export default async function EventPage({ params }: PageProps<"/ops/events/[even
             {event.associatedObjectId ? (
               <>
                 <span className="text-xs text-muted-foreground">{event.associatedObjectType} </span>
-                <IdText id={event.associatedObjectId} href={`/ops/events?objectId=${encodeURIComponent(event.associatedObjectId)}`} />
+                <IdText id={event.associatedObjectId} href={`/ops/events?q=${encodeURIComponent(event.associatedObjectId)}`} />
               </>
             ) : (
               "—"

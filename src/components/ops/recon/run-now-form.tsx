@@ -1,52 +1,70 @@
 "use client";
 
-import { useActionState, useId } from "react";
+import { Tooltip } from "@base-ui/react/tooltip";
+import { Info } from "lucide-react";
+import { useActionState } from "react";
 import { runReconciliationAction } from "@/app/actions/recon";
 import { PRIMARY_ACTION } from "@/components/ops/page-header";
 import { Button } from "@/components/ui/button";
 
 /**
- * Run now, with the cutoff choice. The default waits out the 2-minute grace period; "now" is the
- * demo shortcut (D-2), so something done a moment ago is judged instead of shown as timing.
+ * Run now, as one line for the page header: "Check up to [2 minutes ago ▾] ⓘ [Run now]". The default
+ * waits out the 2-minute grace period; "now" is the demo shortcut (D-2), so something done a moment
+ * ago is judged instead of shown as too recent.
  */
 /** `customer`: the sidebar's choice, a business account ID or "all" (one run per customer). */
-export function RunNowForm({ customer }: { customer: string }) {
+export function RunNowForm({ customer, scopeLabel }: { customer: string; scopeLabel: string }) {
   const [state, action, pending] = useActionState(runReconciliationAction, null);
-  const name = useId();
   return (
-    <form action={action} className="grid gap-3">
+    <form action={action} className="grid justify-items-end gap-1">
       <input type="hidden" name="customer" value={customer} />
-      <fieldset className="grid gap-2 text-sm" disabled={pending}>
-        <legend className="mb-1 font-medium">Cutoff</legend>
-        <label className="flex items-start gap-2">
-          <input type="radio" name="cutoff" value="default" defaultChecked className="mt-1 accent-[#cc4a00]" aria-describedby={`${name}-default`} />
-          <span>
-            Now − 2 min <span className="text-muted-foreground">(default)</span>
-            <span id={`${name}-default`} className="block text-xs text-muted-foreground">
-              Anything from the last 2 minutes is shown as timing, not judged.
-            </span>
-          </span>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label htmlFor="recon-cutoff" className="text-muted-foreground">
+          Check up to
         </label>
-        <label className="flex items-start gap-2">
-          <input type="radio" name="cutoff" value="now" className="mt-1 accent-[#cc4a00]" aria-describedby={`${name}-now`} />
-          <span>
-            Cutoff: now (demo)
-            <span id={`${name}-now`} className="block text-xs text-muted-foreground">
-              A demo shortcut: judges everything up to this moment. Events still being processed are still timing.
-            </span>
-          </span>
-        </label>
-      </fieldset>
-      <div className="flex items-center gap-3">
+        <select
+          id="recon-cutoff"
+          name="cutoff"
+          defaultValue="default"
+          disabled={pending}
+          className="h-8 rounded-lg border border-input bg-white px-2 text-sm"
+        >
+          <option value="default">2 minutes ago (recommended)</option>
+          <option value="now">Right now (demo)</option>
+        </select>
+        <Tooltip.Provider delay={100}>
+          <Tooltip.Root>
+            <Tooltip.Trigger type="button" aria-label="About these options" className="rounded-full text-muted-foreground hover:text-foreground">
+              <Info className="size-4" aria-hidden />
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Positioner sideOffset={6} side="bottom" align="end" className="z-50">
+                <Tooltip.Popup className="w-72 rounded-lg bg-[#191919] px-3 py-2.5 text-xs leading-relaxed text-white shadow-lg">
+                  <dl className="grid gap-1.5">
+                    <div>
+                      <dt className="font-medium">2 minutes ago</dt>
+                      <dd className="text-white/80">Leaves out the last 2 minutes, since their webhooks may still be on the way.</dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium">Right now</dt>
+                      <dd className="text-white/80">Judges what you did a moment ago. Anything still being processed shows as too recent to judge.</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-2 text-white/60">Checks {scopeLabel}. It only reads: it never changes our books.</p>
+                </Tooltip.Popup>
+              </Tooltip.Positioner>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+        </Tooltip.Provider>
         <Button type="submit" disabled={pending} className={PRIMARY_ACTION}>
           {pending ? "Running…" : "Run now"}
         </Button>
-        {state && !state.ok ? (
-          <p role="alert" className="text-sm text-destructive">
-            {state.message}
-          </p>
-        ) : null}
       </div>
+      {state && !state.ok ? (
+        <p role="alert" className="text-sm text-destructive">
+          {state.message}
+        </p>
+      ) : null}
     </form>
   );
 }

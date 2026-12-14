@@ -1,12 +1,15 @@
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { EmptyState } from "@/components/ops/empty-state";
-import { DeliveryExceptions, OutcomeBadge, StatusBadge } from "@/components/ops/events/badges";
+import { EventsTable } from "@/components/ops/events/events-table";
+import { OutcomeBadge } from "@/components/ops/events/badges";
 import { RetryAllFailedButton } from "@/components/ops/events/event-actions";
 import { CopyId } from "@/components/ops/copy-id";
+import { FilterPopover } from "@/components/ops/filter-popover";
+import { LiveListBar } from "@/components/ops/live-list-bar";
 import { PageHeader } from "@/components/ops/page-header";
 import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
-import { Money } from "@/components/owner/money";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
@@ -27,6 +30,11 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
   const invalid = await listInvalidSignatureDeliveries(db);
   const failedCount = await countFailedEvents(db);
   const filtered = eventFilterQuery(filters) !== "";
+  // The filters in the popover that are on, and every current param for the search form to keep.
+  const activeFilters = [filters.status, filters.outcome, filters.source, filters.category, filters.objectId, filters.duplicates || undefined].filter(
+    Boolean,
+  ).length;
+  const keep = [...new URLSearchParams(eventFilterQuery(filters).slice(1)).entries()];
 
   return (
     <>
@@ -44,124 +52,101 @@ export default async function EventsPage({ searchParams }: PageProps<"/ops/event
       />
 
       <Section className="gap-6">
-        <form method="get" className="flex flex-wrap items-end gap-3 text-sm" aria-label="Filter events">
-          <label className="grid gap-1">
-            <span className="text-xs text-muted-foreground">Status</span>
-            <select name="status" defaultValue={filters.status ?? ""} className={selectClass}>
-              <option value="">Any</option>
-              {WEBHOOK_EVENT_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1">
-            <span className="text-xs text-muted-foreground">Delivery outcome</span>
-            <select name="outcome" defaultValue={filters.outcome ?? ""} className={selectClass}>
-              <option value="">Any</option>
-              {DELIVERY_OUTCOMES.filter((o) => o !== "invalid_signature").map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1">
-            <span className="text-xs text-muted-foreground">Delivery source</span>
-            <select name="source" defaultValue={filters.source ?? ""} className={selectClass}>
-              <option value="">Any</option>
-              {DELIVERY_SOURCES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1">
-            <span className="text-xs text-muted-foreground">Category starts with</span>
-            <Input name="category" defaultValue={filters.category ?? ""} placeholder="card_payment." className="h-8 w-44" />
-          </label>
-          <label className="grid gap-1">
-            <span className="text-xs text-muted-foreground">Object ID</span>
-            <Input name="objectId" defaultValue={filters.objectId ?? ""} placeholder="sandbox_transaction_…" className="h-8 w-56" />
-          </label>
-          <label className="flex h-8 items-center gap-2">
-            <input type="checkbox" name="duplicates" value="1" defaultChecked={filters.duplicates} />
-            <span>Duplicates only</span>
-          </label>
-          <button type="submit" className={buttonVariants({ size: "sm" })}>
-            Filter
-          </button>
-          {filtered ? (
-            <Link href="/ops/events" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-              Clear
+        <div className="flex flex-wrap items-center gap-2">
+          <form method="get" role="search" className="relative min-w-64 flex-1 sm:max-w-md">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              name="q"
+              defaultValue={filters.q ?? ""}
+              placeholder="Search what happened, customer, amount or ID"
+              aria-label="Search events"
+              className="h-9 rounded-full pl-9"
+            />
+            {keep.filter(([k]) => k !== "q").map(([k, v]) => (
+              <input key={k} type="hidden" name={k} value={v} />
+            ))}
+          </form>
+          {filters.q ? (
+            <Link href={`/ops/events${eventFilterQuery({ ...filters, q: undefined })}`} className="text-sm text-muted-foreground underline underline-offset-2">
+              Clear search
             </Link>
           ) : null}
-        </form>
+          <div className="ml-auto">
+            <FilterPopover activeCount={activeFilters}>
+              <form method="get" className="grid gap-3 text-sm" aria-label="Filter events">
+                {filters.q ? <input type="hidden" name="q" value={filters.q} /> : null}
+                <label className="grid gap-1">
+                  <span className="text-xs text-muted-foreground">Status</span>
+                  <select name="status" defaultValue={filters.status ?? ""} className={selectClass}>
+                    <option value="">Any</option>
+                    {WEBHOOK_EVENT_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-xs text-muted-foreground">Delivery outcome</span>
+                  <select name="outcome" defaultValue={filters.outcome ?? ""} className={selectClass}>
+                    <option value="">Any</option>
+                    {DELIVERY_OUTCOMES.filter((o) => o !== "invalid_signature").map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-xs text-muted-foreground">Delivery source</span>
+                  <select name="source" defaultValue={filters.source ?? ""} className={selectClass}>
+                    <option value="">Any</option>
+                    {DELIVERY_SOURCES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-xs text-muted-foreground">Category starts with</span>
+                  <Input name="category" defaultValue={filters.category ?? ""} placeholder="card_payment." className="h-8" />
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" name="duplicates" value="1" defaultChecked={filters.duplicates} />
+                  <span>Duplicates only</span>
+                </label>
+                <div className="flex items-center gap-2 pt-1">
+                  <button type="submit" className={buttonVariants({ size: "sm" })}>
+                    Apply
+                  </button>
+                  {activeFilters ? (
+                    <Link href={filters.q ? `/ops/events?q=${encodeURIComponent(filters.q)}` : "/ops/events"} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+                      Clear filters
+                    </Link>
+                  ) : null}
+                </div>
+              </form>
+            </FilterPopover>
+          </div>
+        </div>
+
+        <LiveListBar
+          list="events"
+          query={Object.fromEntries(new URLSearchParams(eventFilterQuery(filters).replace(/^\?/, "")))}
+          topKey={list.rows[0]?.eventId ?? null}
+          page={list.page}
+          noun={["event", "events"]}
+          newestHref={`/ops/events${eventFilterQuery(filters)}`}
+        />
 
         {list.rows.length === 0 ? (
           <EmptyState
-            title={filtered ? "No events match these filters." : "No events yet."}
+            title={filters.q ? `No events match “${filters.q}”.` : filtered ? "No events match these filters." : "No events yet."}
             hint={filtered ? undefined : "Use Sync from Increase, or run something from Sandbox controls."}
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>What happened</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-                <TableHead>Event time</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Deliveries</TableHead>
-                <TableHead className="text-right">Journals</TableHead>
-                <TableHead>IDs</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.rows.map((row) => (
-                <TableRow key={row.eventId}>
-                  <TableCell className="min-w-52">
-                    <div className="grid gap-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/ops/events/${encodeURIComponent(row.eventId)}`}
-                          title={row.category}
-                          className="font-medium hover:text-[#cc4a00]"
-                        >
-                          {row.summary.title}
-                        </Link>
-                        <DeliveryExceptions outcomes={row.outcomes} forged={row.forged} />
-                      </div>
-                      <span className="text-xs text-muted-foreground">{row.summary.counterparty ?? "—"}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-xs">{row.businessAccountName ?? "—"}</TableCell>
-                  <TableCell className="text-right">{row.summary.amountCents === null ? "—" : <Money cents={row.summary.amountCents} />}</TableCell>
-                  <TableCell className="text-xs">
-                    <LocalTime iso={row.eventCreatedAt} withSeconds />
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={row.status} />
-                  </TableCell>
-                  <TableCell
-                    className="text-right tabular-nums"
-                    title={`What happened to each delivery: ${row.outcomes.join(", ")}${row.forged ? " (one was forged)" : ""}`}
-                  >
-                    {row.deliveryCount}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{row.journalCount}</TableCell>
-                  <TableCell>
-                    <div className="grid gap-0.5">
-                      <CopyId id={row.eventId} label="Event" href={`/ops/events/${encodeURIComponent(row.eventId)}`} />
-                      {row.associatedObjectId ? <CopyId id={row.associatedObjectId} label="Object" /> : null}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <EventsTable rows={list.rows} />
         )}
 
         {list.page > 1 || list.hasMore ? (

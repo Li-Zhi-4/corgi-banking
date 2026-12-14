@@ -7,7 +7,8 @@ import { useSyncExternalStore } from "react";
 import { signOutAction } from "@/app/actions/auth";
 import { cn } from "@/lib/utils";
 
-export type SidebarLink = { href: string; label: string; icon: LucideIcon };
+/** `group`: a section label shown above the first link of each group (a divider when collapsed). */
+export type SidebarLink = { href: string; label: string; icon: LucideIcon; group?: string };
 
 // One key for both roles: collapsing the sidebar on one side collapses it on the other.
 const STORAGE_KEY = "owner-sidebar-collapsed";
@@ -98,10 +99,20 @@ export function AppSidebar({
 
         {links ? (
           <ul className="flex flex-col gap-0.5">
-            {links.map(({ href, label, icon: Icon }) => {
+            {links.map(({ href, label, icon: Icon, group }, i) => {
               const active = isActive(pathname, href);
+              const startsGroup = group !== undefined && group !== links[i - 1]?.group;
               return (
                 <li key={href}>
+                  {startsGroup ? (
+                    collapsed ? (
+                      i > 0 ? <div className="mx-auto my-2 h-px w-6 bg-[#eceff2]" role="separator" aria-label={group} /> : null
+                    ) : (
+                      <div className={cn("px-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase", i > 0 && "pt-4")}>
+                        {group}
+                      </div>
+                    )
+                  ) : null}
                   <Link
                     href={href}
                     aria-current={active ? "page" : undefined}

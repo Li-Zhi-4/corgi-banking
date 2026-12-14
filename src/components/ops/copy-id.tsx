@@ -24,14 +24,14 @@ export function CopyId({ id, label, href }: { id: string; label?: string; href?:
 
   const text = <code className="whitespace-nowrap font-mono text-xs">{id.length > 10 ? `…${id.slice(-8)}` : id}</code>;
   return (
-    <span className="flex min-w-0 items-center gap-1" title={id}>
+    <span className="flex min-w-0 items-center gap-1">
       {label ? <span className="shrink-0 text-[11px] text-muted-foreground">{label}</span> : null}
       {href ? (
-        <Link href={href} className="underline-offset-2 hover:underline">
+        <Link href={href} title={id} className="underline-offset-2 hover:underline">
           {text}
         </Link>
       ) : (
-        <span>{text}</span>
+        <span title={id}>{text}</span>
       )}
       <button
         type="button"

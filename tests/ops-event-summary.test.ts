@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeEvent } from "@/lib/ops/event-summary";
+import { summarizeEvent, withJournals } from "@/lib/ops/event-summary";
 
 const cardPayload = {
   elements: [{ category: "card_authorization", card_authorization: { merchant_descriptor: "BLUE BOTTLE COFFEE", amount: 8000 } }],
@@ -40,6 +40,51 @@ describe("summarizeEvent, recipients", () => {
     expect(summarizeEvent("external_account.created", { objectType: null, status: null, amountCents: null, payload: null, payee: "Ginger Star ••4395" })).toEqual({
       title: "External account created",
       counterparty: "Ginger Star ••4395",
+      amountCents: null,
+    });
+  });
+});
+
+describe("withJournals", () => {
+  const base = { title: "Hold released", counterparty: "BLUE BOTTLE COFFEE", amountCents: -5600 };
+
+  it("says what the event did, from its journals, not what the object looks like now", () => {
+    // The settlement: $24 posts and the hold shrinks by $24, so available doesn't move.
+    expect(withJournals("transaction.created", ["card_settlement"], -2400, 0, null, false, base)).toMatchObject({ title: "Card purchase settled", amountCents: -2400 });
+    expect(withJournals("pending_transaction.updated", ["hold_changed"], 0, 2400, null, false, base)).toEqual({
+      title: "Hold reduced",
+      counterparty: "BLUE BOTTLE COFFEE",
+      amountCents: 2400,
+      note: null,
+    });
+    expect(withJournals("pending_transaction.updated", ["hold_released"], 0, 5600, null, false, base)).toMatchObject({ title: "Hold released", amountCents: 5600 });
+    expect(withJournals("x.updated", ["card_settlement", "hold_changed"], -2400, 2400, null, false, base)).toMatchObject({
+      title: "Card purchase settled",
+      amountCents: 0,
+      note: "−$24.00 posted · +$24.00 from the hold",
+    });
+  });
+
+  it("names a refund from its journal when Increase's record has no merchant", () => {
+    expect(withJournals("transaction.created", ["card_refund"], 2400, 0, "BLUE BOTTLE COFFEE", false, { title: "Money in, posted", counterparty: null, amountCents: 2400 })).toMatchObject({
+      title: "Card refund posted",
+      counterparty: "BLUE BOTTLE COFFEE",
+      amountCents: 2400,
+    });
+  });
+
+  it("gives no amount to an event that wrote no journal", () => {
+    expect(withJournals("card_payment.updated", [], 0, 0, null, false, { title: "Card purchase updated", counterparty: "BLUE BOTTLE COFFEE", amountCents: -8000 })).toMatchObject({
+      title: "Card payment record updated",
+      amountCents: null,
+    });
+    expect(withJournals("pending_transaction.created", [], 0, 0, null, true, { title: "Hold placed", counterparty: "X", amountCents: -4500 })).toMatchObject({
+      title: "Hold placed",
+      amountCents: null,
+      note: "Already in the books from another event",
+    });
+    expect(withJournals("external_account.created", [], 0, 0, null, false, { title: "Recipient added", counterparty: "Ginger Star", amountCents: null })).toMatchObject({
+      title: "Recipient added",
       amountCents: null,
     });
   });

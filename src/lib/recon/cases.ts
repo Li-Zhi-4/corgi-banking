@@ -255,6 +255,7 @@ export interface DiscrepancyListRow {
   /** bank − ours, when both are known. */
   differenceCents: number | null;
   hasProposedAdjustment: boolean;
+  customerName: string | null;
 }
 
 export interface DiscrepancyList {
@@ -286,6 +287,7 @@ export async function listDiscrepancies(exec: Executor, filters: DiscrepancyFilt
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select d.id, d.opened_at, d.type, d.object_type, d.external_id, d.status, d.resolution,
            d.last_seen_run_id, p.email as assignee_email,
+           (select b.name from business_accounts b where b.id = d.business_account_id) as customer_name,
            i.ours_amount_cents, i.bank_amount_cents,
            exists (select 1 from adjustments a where a.discrepancy_id = d.id and a.status = 'proposed') as has_proposed
       from discrepancies d
@@ -328,6 +330,7 @@ export async function listDiscrepancies(exec: Executor, filters: DiscrepancyFilt
         bankCents: bank,
         differenceCents: ours !== null && bank !== null ? bank - ours : null,
         hasProposedAdjustment: r.has_proposed === true || r.has_proposed === "t",
+        customerName: toNullableString(r.customer_name),
       };
     }),
   };

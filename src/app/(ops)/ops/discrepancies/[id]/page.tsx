@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AdjustmentStatusBadge, CaseStatusBadge, ResolutionBadge, TypeBadge, typeLabel } from "@/components/ops/cases/badges";
+import { AdjustmentStatusBadge, CaseStatusBadge, ResolutionBadge, typeLabel } from "@/components/ops/cases/badges";
 import { AssignToSelfButton, MarkExplainedForm, ProposeAdjustmentForm, ResyncButton } from "@/components/ops/cases/case-forms";
+import { CopyId } from "@/components/ops/copy-id";
 import { EmptyState } from "@/components/ops/empty-state";
+import { EventsTable } from "@/components/ops/events/events-table";
 import { IdText } from "@/components/ops/id-text";
 import { JsonView } from "@/components/ops/json-view";
 import { PageHeader } from "@/components/ops/page-header";
-import { SimulatedPill, StatusPill, type StatusTone } from "@/components/ops/pill";
+import { SimulatedPill, StatusPill } from "@/components/ops/pill";
 import { Section } from "@/components/ops/section";
 import { LocalTime } from "@/components/owner/local-time";
 import { Money } from "@/components/owner/money";
@@ -15,15 +17,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ops/table";
 import { getIncrease } from "@/lib/increase/client";
 import { centsToInputValue } from "@/lib/money";
+import { summarizeCase, titleFromSource } from "@/lib/ops/case-summary";
+import { listEvents } from "@/lib/ops/events";
+import { journalTitle } from "@/lib/ops/journal-labels";
+import { describeReconItems } from "@/lib/ops/recon-items";
 import { loadOps } from "@/lib/ops/load";
-import { adjustmentAccountFor, getDeliveryHistory, getDiscrepancyDetail, unitIdOf } from "@/lib/recon/cases";
+import { adjustmentAccountFor, getDiscrepancyDetail, unitIdOf } from "@/lib/recon/cases";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-// The same tones as the events pages' pills; the labels here stay the raw values.
-const EVENT_TONE: Record<string, StatusTone> = { received: "progress", applied: "done", failed: "failed", skipped: "neutral" };
-const OUTCOME_TONE: Record<string, StatusTone> = { applied: "done", failed: "failed", invalid_signature: "failed" };
 
 type Live = { ok: true; object: Record<string, unknown> } | { ok: false; message: string };
 
@@ -54,12 +56,10 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
 
   const live = await fetchLive(detail.objectType, detail.externalId);
   // Without a mirror (e.g. every event was dropped) the live copy still says which purchase or
-  // transfer the object belongs to, so its events join the delivery history.
-  let events = detail.events;
+  // transfer the object belongs to, so its events join the history.
   const liveUnit = live?.ok ? unitIdOf(detail.objectType, live.object) : null;
-  if (liveUnit && !detail.historyObjectIds.includes(liveUnit.id)) {
-    events = await getDeliveryHistory(db, [...detail.historyObjectIds, liveUnit.id]);
-  }
+  const historyIds = liveUnit && !detail.historyObjectIds.includes(liveUnit.id) ? [...detail.historyObjectIds, liveUnit.id] : detail.historyObjectIds;
+  const events = (await listEvents(db, { objectIds: historyIds })).rows;
   const unitRef = detail.unit ? { type: detail.unit.objectType, id: detail.unit.externalId } : liveUnit && liveUnit.id !== detail.externalId ? liveUnit : null;
 
   const isOpen = detail.status === "open" || detail.status === "investigating";
@@ -70,21 +70,45 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
     : null;
   const oursCents = account ? detail.oursByAccount[account] : null;
   const latest = detail.items[0] ?? null;
+  const firstRun = detail.items.at(-1) ?? null;
+
+  // The item in words: from our mirror and journals, else from Increase's live copy.
+  const info = detail.externalId ? (await describeReconItems(db, [detail.externalId])).get(detail.externalId) : undefined;
+  const liveSource = live?.ok ? (live.object.source as { category?: unknown } | undefined) : undefined;
+  const itemTitle = info?.title ?? titleFromSource(typeof liveSource?.category === "string" ? liveSource.category : null);
+  const counterparty = info?.counterparty ?? (live?.ok && typeof live.object.description === "string" ? live.object.description : null);
+  const summary = summarizeCase({
+    type: detail.type,
+    objectType: detail.objectType,
+    oursCents: latest?.oursCents ?? null,
+    bankCents: latest?.bankCents ?? null,
+    oursStatus: latest?.oursStatus ?? null,
+    bankStatus: latest?.bankStatus ?? null,
+    webhooksDropped: events.length > 0 && events.every((e) => e.outcomes.length > 0 && e.outcomes.every((o) => o === "dropped_by_demo")),
+    noEvents: events.length === 0,
+    faultJournalId: detail.journals.find((j) => j.faultInjected)?.id ?? null,
+    adjustable: account !== null,
+  });
+  const fix = summary.fix;
+  const fixTitle = fix === "resync" ? "Fix: re-sync from Increase" : fix === "adjust" ? "Fix: correct our books" : "Fix: close it with a note";
+  const canResync = live !== null;
+  const mine = detail.assigneeId === session.userId;
+  // Non-adjustment journals posted after the case opened: what a re-sync (or a late webhook) wrote.
+  const fixedBy = detail.journals.filter((j) => !j.isAdjustment && j.recordedAt >= detail.openedAt);
 
   return (
     <>
+      <span id="top" />
       <PageHeader
-        title={`${typeLabel(detail.type)}`}
-        description={
-          <>
-            {detail.externalId ? <IdText id={detail.externalId} /> : "No object"}
-            {detail.objectType ? ` · ${detail.objectType.replace("_", " ")}` : ""}
-            {detail.accountName ? ` · ${detail.accountName}` : ""}
-          </>
+        back={
+          <Link href="/ops/discrepancies" className="underline underline-offset-2">
+            ← Discrepancies
+          </Link>
         }
+        title={typeLabel(detail.type)}
+        description={[itemTitle, counterparty, detail.accountName].filter(Boolean).join(" · ") || undefined}
         actions={
           <div className="flex flex-wrap gap-1">
-            <TypeBadge type={detail.type} />
             <CaseStatusBadge status={detail.status} />
             <ResolutionBadge resolution={detail.resolution} />
           </div>
@@ -92,41 +116,36 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
       />
 
       <Section>
-        <Card>
-          <CardContent className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <Fact label="Opened">
-              <LocalTime iso={detail.openedAt} />
-            </Fact>
-            <Fact label="Assignee">{detail.assigneeEmail ?? "—"}</Fact>
-            <Fact label="Resolved">
-              {detail.resolvedAt ? (
-                <>
-                  <LocalTime iso={detail.resolvedAt} /> by {detail.resolvedByEmail ?? "the system"}
-                </>
-              ) : (
-                "—"
-              )}
-            </Fact>
-            <Fact label="Latest run">
-              {latest ? (
-                <Link href={`/ops/reconciliation/${latest.runId}`} className="underline underline-offset-2">
-                  #{latest.runId}: ours {latest.oursCents === null ? "—" : <Money cents={latest.oursCents} />}, bank{" "}
-                  {latest.bankCents === null ? "—" : <Money cents={latest.bankCents} />}
-                </Link>
-              ) : (
-                "—"
-              )}
-            </Fact>
-            {detail.note ? (
-              <div className="sm:col-span-2 lg:col-span-4">
-                <Fact label="Note">{detail.note}</Fact>
-              </div>
+      <div className={isOpen ? "rounded-lg border border-[#fecaca] bg-[#fef2f2] px-4 py-3" : "rounded-lg border border-[#bbf7d0] bg-[#f0fdf4] px-4 py-3"}>
+        <p className={isOpen ? "text-sm font-medium text-[#b91c1c]" : "text-sm font-medium text-[#15803d]"}>
+          {isOpen ? "What's wrong" : `Resolved${detail.resolution ? `: ${detail.resolution.replace("_", " ")}` : ""}`}
+        </p>
+        <p className="mt-1 text-sm">{summary.wrong}</p>
+        {!isOpen ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {detail.resolvedAt ? (
+              <>
+                Closed <LocalTime iso={detail.resolvedAt} /> by {detail.resolvedByEmail ?? "the system"}
+              </>
             ) : null}
-          </CardContent>
-        </Card>
+            {detail.note ? <span className="mt-1 block text-sm text-foreground">“{detail.note}”</span> : null}
+          </p>
+        ) : null}
+          {isOpen ? (
+            <a href="#resolve" className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-[#cc4a00] underline underline-offset-2">
+              {fixTitle} — at the bottom of this page ↓
+            </a>
+          ) : (
+            <a href="#resolve" className="mt-3 inline-flex text-xs text-muted-foreground underline underline-offset-2">
+              How it was resolved ↓
+            </a>
+          )}
+        </div>
       </Section>
 
+
       <Section>
+        <h2 className="mb-3 text-sm font-medium text-muted-foreground">Evidence</h2>
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
@@ -173,15 +192,6 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
                   "never seen (no mirror row)"
                 )}
               </p>
-              {isOpen && live !== null ? (
-                <div className="grid gap-2 border-t border-[#eceff2] pt-3">
-                  <p className="text-xs text-muted-foreground">
-                    Re-sync fetches this object from Increase and posts whatever our ledger is missing, then rechecks it. If it then
-                    matches, the case resolves as re-synced.
-                  </p>
-                  <ResyncButton discrepancyId={detail.id} />
-                </div>
-              ) : null}
             </CardContent>
           </Card>
 
@@ -205,9 +215,10 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
                     {detail.journals.map((j) => (
                       <TableRow key={j.id} className="align-top">
                         <TableCell className="grid gap-1">
-                          <Link href={`/ops/ledger/${j.id}`} className="underline underline-offset-2">
-                            #{j.id} {j.kind}
+                          <Link href={`/ops/ledger/${j.id}`} className="font-medium hover:text-[#cc4a00]">
+                            {journalTitle(j.kind)}
                           </Link>
+                          <span className="text-xs text-muted-foreground">Journal #{j.id}</span>
                           <span className="text-xs text-muted-foreground">
                             {j.source} · <LocalTime iso={j.effectiveAt} withSeconds />
                           </span>
@@ -248,75 +259,168 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
       <Section>
         <Card>
           <CardHeader>
-            <CardTitle>Delivery history</CardTitle>
-            <CardDescription>Every webhook event about this object{unitRef ? " and the purchase or transfer it belongs to" : ""}, with each delivery.</CardDescription>
+            <CardTitle>Events</CardTitle>
+            <CardDescription>Every event Increase sent about this item{unitRef ? " and the purchase or transfer it belongs to" : ""}, newest first. Open one to see each delivery of it.</CardDescription>
           </CardHeader>
           <CardContent>
             {events.length === 0 ? (
               <EmptyState title="No events recorded for this object" hint="Its webhooks never reached us, or it arrived another way." />
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Event</TableHead>
-                    <TableHead>Object</TableHead>
-                    <TableHead>Event status</TableHead>
-                    <TableHead>Deliveries</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.map((ev) => (
-                    <TableRow key={ev.increaseEventId} className="align-top">
-                      <TableCell className="grid gap-0.5">
-                        <span>{ev.category}</span>
-                        <IdText id={ev.increaseEventId} href={`/ops/events/${ev.increaseEventId}`} />
-                        <span className="text-xs text-muted-foreground">
-                          <LocalTime iso={ev.eventCreatedAt} withSeconds />
-                        </span>
-                      </TableCell>
-                      <TableCell>{ev.associatedObjectId ? <IdText id={ev.associatedObjectId} /> : "—"}</TableCell>
-                      <TableCell>
-                        <StatusPill label={ev.status} tone={EVENT_TONE[ev.status] ?? "neutral"} />
-                        {ev.lastError ? <div className="text-xs text-muted-foreground">{ev.lastError}</div> : null}
-                      </TableCell>
-                      <TableCell>
-                        <ul className="grid gap-0.5 text-xs">
-                          {ev.deliveries.map((d) => (
-                            <li key={d.id} className="flex flex-wrap gap-2">
-                              <LocalTime iso={d.receivedAt} withSeconds />
-                              <span className="text-muted-foreground">{d.source}</span>
-                              {d.outcome === "dropped_by_demo" ? (
-                                <SimulatedPill label={d.outcome} />
-                              ) : (
-                                <StatusPill label={d.outcome ?? "processing"} tone={d.outcome ? (OUTCOME_TONE[d.outcome] ?? "neutral") : "progress"} />
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <EventsTable rows={events} showCustomer={false} />
             )}
           </CardContent>
         </Card>
       </Section>
 
+      {detail.items.length > 0 ? (
+        <Section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Reconciliation history</CardTitle>
+              <CardDescription>Every run that reported this case, newest first.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Timeline>
+                {detail.items.map((item, i) => (
+                  <TimelineItem
+                    key={item.id}
+                    state={i === 0 ? "latest" : "done"}
+                    last={i === detail.items.length - 1}
+                    title={
+                      <>
+                        <Link href={`/ops/reconciliation/${item.runId}`} className="underline underline-offset-2">
+                          Run #{item.runId}
+                        </Link>{" "}
+                        · {item.result.replaceAll("_", " ")}
+                      </>
+                    }
+                    at={
+                      <>
+                        cutoff <LocalTime iso={item.runCutoffAt} withSeconds />
+                      </>
+                    }
+                  >
+                    <span className="text-sm text-muted-foreground">
+                      Ours {item.oursCents === null ? "—" : <Money cents={item.oursCents} />} · Bank{" "}
+                      {item.bankCents === null ? "—" : <Money cents={item.bankCents} />} · status {item.oursStatus ?? "—"} / {item.bankStatus ?? "—"}
+                    </span>
+                  </TimelineItem>
+                ))}
+              </Timeline>
+            </CardContent>
+          </Card>
+        </Section>
+      ) : null}
       <Section>
+        <div id="resolve" className="flex scroll-mt-24 items-baseline justify-between gap-3">
+          <h2 className="text-sm font-medium text-muted-foreground">Resolve this case</h2>
+          <a href="#top" className="text-xs text-muted-foreground underline underline-offset-2">Back to top ↑</a>
+        </div>
         <Card>
-          <CardHeader>
-            <CardTitle>Adjustments</CardTitle>
-            <CardDescription>Proposed by one ops user, approved or rejected by another.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {detail.adjustments.length === 0 ? (
-              <p className="text-sm text-muted-foreground">None.</p>
-            ) : (
+          <CardContent className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_260px]">
+            <div className="grid content-start gap-5">
+              {isOpen ? (
+                <div className="grid gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold">
+                      {fixTitle}
+                    </h2>
+                    <p className="mt-1 text-sm text-muted-foreground">{summary.fixWhy}</p>
+                  </div>
+                  {fix === "resync" ? (
+                    <ResyncButton discrepancyId={detail.id} />
+                  ) : fix === "adjust" && account ? (
+                    waiting ? (
+                      <p className="rounded-lg border border-[#fed7aa] bg-[#fff7ed] px-3 py-2 text-sm">
+                        A correction of <Money cents={waiting.amountCents} signed /> is waiting for approval
+                        {waiting.proposedBy === session.userId ? " by a different ops person (you proposed it)" : ""}.{" "}
+                        <Link href={`/ops/approvals?adjustment=${waiting.id}`} className="underline underline-offset-2">
+                          Go to Approvals
+                        </Link>
+                      </p>
+                    ) : (
+                      <ProposeAdjustmentForm discrepancyId={detail.id} ledgerAccountCode={account} suggestion={suggestion} />
+                    )
+                  ) : (
+                    <MarkExplainedForm discrepancyId={detail.id} />
+                  )}
+
+                  {(fix !== "resync" && canResync) || (fix !== "adjust" && account && !waiting) ? (
+                    <details className="group rounded-lg border border-dashed border-[#e4e4e7] px-3 py-2">
+                      <summary className="cursor-pointer text-sm text-muted-foreground">Other fixes</summary>
+                      <div className="mt-3 grid gap-5">
+                        {fix !== "resync" && canResync ? (
+                          <div className="grid gap-2">
+                            <p className="text-xs text-muted-foreground">
+                              Re-sync from Increase: fetches it again and posts anything our books are missing. Only helps if we missed an update.
+                            </p>
+                            <ResyncButton discrepancyId={detail.id} />
+                          </div>
+                        ) : null}
+                        {fix !== "adjust" && account && !waiting ? (
+                          <div className="grid gap-2">
+                            <p className="text-xs text-muted-foreground">
+                              Correct our books: posts a correcting journal once a different ops person approves it.
+                            </p>
+                            <ProposeAdjustmentForm discrepancyId={detail.id} ledgerAccountCode={account} suggestion={suggestion} />
+                          </div>
+                        ) : null}
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-base font-semibold text-[#067647]">
+                      <span aria-hidden>✓</span> Resolved{detail.resolution ? `: ${RESOLUTION_LABELS[detail.resolution] ?? detail.resolution}` : ""}
+                    </h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {detail.resolution ? (RESOLUTION_TEXT[detail.resolution] ?? "This case is closed.") : "This case is closed."}
+                    </p>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {detail.resolvedAt ? (
+                        <>
+                          Closed <LocalTime iso={detail.resolvedAt} withSeconds /> by {detail.resolvedByEmail ?? "the system"}
+                        </>
+                      ) : (
+                        "Closed"
+                      )}
+                    </p>
+                  </div>
+                  {detail.note ? <p className="rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-3 py-2 text-sm">“{detail.note}”</p> : null}
+                  {fixedBy.length > 0 ? (
+                    <div className="grid gap-1 text-sm">
+                      <span className="text-xs text-muted-foreground">{detail.resolution === "resynced" ? "What re-sync posted" : "Posted since the case opened"}</span>
+                      {fixedBy.map((j) => (
+                        <div key={j.id} className="flex items-baseline justify-between gap-3">
+                          <Link href={`/ops/ledger/${j.id}`} className="hover:text-[#cc4a00]">
+                            {journalTitle(j.kind)} <span className="text-xs text-muted-foreground">· Journal #{j.id}</span>
+                          </Link>
+                          {j.lines.find((l) => l.account === "cust_posted" || l.account === "cust_holds") ? (
+                            <Money cents={j.lines.find((l) => l.account === "cust_posted" || l.account === "cust_holds")!.amountCents} signed />
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    To double-check, run{" "}
+                    <Link href="/ops/reconciliation" className="underline underline-offset-2">
+                      reconciliation
+                    </Link>{" "}
+                    again: this item should come back matched.
+                  </p>
+                </div>
+              )}
+
+              {detail.adjustments.length > 0 ? (
+                <div className="grid gap-3 border-t border-dashed border-[#e4e4e7] pt-4">
+                  <h3 className="text-sm font-medium">Corrections</h3>
               <div className="grid divide-y divide-dashed divide-[#e4e4e7]">
                 {detail.adjustments.map((a) => (
                   <div key={a.id} className="grid gap-3 py-4 first:pt-0 last:pb-0">
-                    <AdjustmentStatusBadge status={a.status} />
+                    <span className="justify-self-start"><AdjustmentStatusBadge status={a.status} /></span>
                     <Timeline>
                       <TimelineItem
                         state={a.decidedAt ? "done" : "latest"}
@@ -361,94 +465,59 @@ export default async function DiscrepancyPage({ params }: PageProps<"/ops/discre
                   </div>
                 ))}
               </div>
-            )}
+                </div>
+              ) : null}
+            </div>
+
+            <aside className="grid content-start gap-4 border-t border-[#eceff2] pt-4 text-sm lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+              <Fact label="Status">
+                <CaseStatusBadge status={detail.status} />
+              </Fact>
+              <Fact label="Assignee">
+                <span className="grid gap-2">
+                  <span>{mine ? "You" : (detail.assigneeEmail ?? "Unassigned")}</span>
+                  {isOpen && !mine ? <AssignToSelfButton discrepancyId={detail.id} /> : null}
+                </span>
+              </Fact>
+              <Fact label="Customer">{detail.accountName ?? "—"}</Fact>
+              <Fact label="Opened">
+                <LocalTime iso={detail.openedAt} withSeconds />
+              </Fact>
+              <Fact label="Found by">
+                {firstRun ? (
+                  <Link href={`/ops/reconciliation/${firstRun.runId}`} className="underline underline-offset-2">
+                    Run #{firstRun.runId}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+                {latest && firstRun && latest.runId !== firstRun.runId ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · last seen in{" "}
+                    <Link href={`/ops/reconciliation/${latest.runId}`} className="underline underline-offset-2">
+                      run #{latest.runId}
+                    </Link>
+                  </span>
+                ) : null}
+              </Fact>
+              {detail.externalId ? (
+                <Fact label="Increase ID">
+                  <CopyId id={detail.externalId} label="Object" />
+                </Fact>
+              ) : null}
+              {isOpen && fix !== "explain" ? (
+                <details className="border-t border-[#eceff2] pt-3">
+                  <summary className="cursor-pointer text-sm text-muted-foreground">Close without a fix…</summary>
+                  <div className="mt-3">
+                    <MarkExplainedForm discrepancyId={detail.id} />
+                  </div>
+                </details>
+              ) : null}
+            </aside>
           </CardContent>
         </Card>
       </Section>
-
-      {isOpen ? (
-        <Section>
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle>Work this case</CardTitle>
-                <CardDescription>
-                  {detail.status === "open" ? "Take it on, or resolve it with a note." : `Being investigated by ${detail.assigneeEmail ?? "someone"}.`}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-6">
-                {detail.status === "open" ? <AssignToSelfButton discrepancyId={detail.id} /> : null}
-                <MarkExplainedForm discrepancyId={detail.id} />
-              </CardContent>
-            </Card>
-
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle>Propose adjustment</CardTitle>
-                <CardDescription>
-                  Posts a correcting journal once a different ops user approves it. It references this object and corrects its newest journal.
-                  {suggestion ? " Prefilled from the latest run: bank − ours." : ""}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {!account ? (
-                  <p className="text-sm text-muted-foreground">Adjustments apply to one Increase Transaction or Pending Transaction. Explain this case instead.</p>
-                ) : waiting ? (
-                  <p className="text-sm">
-                    An adjustment of <Money cents={waiting.amountCents} signed /> is waiting for approval
-                    {waiting.proposedBy === session.userId ? " (you proposed it, so a different ops user must decide)" : ""}.{" "}
-                    <Link href="/ops/approvals" className="underline underline-offset-2">
-                      Go to Approvals
-                    </Link>
-                  </p>
-                ) : (
-                  <ProposeAdjustmentForm discrepancyId={detail.id} ledgerAccountCode={account} suggestion={suggestion} />
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </Section>
-      ) : null}
-
-      {detail.items.length > 0 ? (
-        <Section>
-          <Card>
-            <CardHeader>
-              <CardTitle>Reconciliation history</CardTitle>
-              <CardDescription>Every run that reported this case, newest first.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Timeline>
-                {detail.items.map((item, i) => (
-                  <TimelineItem
-                    key={item.id}
-                    state={i === 0 ? "latest" : "done"}
-                    last={i === detail.items.length - 1}
-                    title={
-                      <>
-                        <Link href={`/ops/reconciliation/${item.runId}`} className="underline underline-offset-2">
-                          Run #{item.runId}
-                        </Link>{" "}
-                        · {item.result.replaceAll("_", " ")}
-                      </>
-                    }
-                    at={
-                      <>
-                        cutoff <LocalTime iso={item.runCutoffAt} withSeconds />
-                      </>
-                    }
-                  >
-                    <span className="text-sm text-muted-foreground">
-                      Ours {item.oursCents === null ? "—" : <Money cents={item.oursCents} />} · Bank{" "}
-                      {item.bankCents === null ? "—" : <Money cents={item.bankCents} />} · status {item.oursStatus ?? "—"} / {item.bankStatus ?? "—"}
-                    </span>
-                  </TimelineItem>
-                ))}
-              </Timeline>
-            </CardContent>
-          </Card>
-        </Section>
-      ) : null}
     </>
   );
 }
@@ -470,3 +539,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     </>
   );
 }
+
+const RESOLUTION_LABELS: Record<string, string> = {
+  resynced: "re-synced",
+  adjusted: "adjusted",
+  explained: "explained",
+  auto_cleared: "cleared by a later run",
+};
+
+const RESOLUTION_TEXT: Record<string, string> = {
+  resynced: "Re-sync fetched it from Increase, posted what our books were missing and checked it again. It matched, so the case closed itself.",
+  adjusted: "A second ops person approved a correction, which posted as a correcting journal. The original entry stays in the history.",
+  explained: "Closed with a note: the difference is expected and needs no change to our books.",
+  auto_cleared: "A later reconciliation run found it matching the bank, so the case closed itself.",
+};

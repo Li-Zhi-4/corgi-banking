@@ -50,15 +50,15 @@ describe("every ops page checks the role on the server", () => {
     expect(text).toMatch(/export async function GET\([^)]*\)[^{]*\{\s*await requireRole\("ops"\);/);
   });
 
-  it("the nav lists the seven sections in order, each with its route", () => {
-    expect(OPS_NAV_LINKS.map((l) => [l.label, l.href])).toEqual([
-      ["Events", "/ops/events"],
-      ["Ledger", "/ops/ledger"],
-      ["Balances", "/ops/balances"],
-      ["Reconciliation", "/ops/reconciliation"],
-      ["Discrepancies", "/ops/discrepancies"],
-      ["Approvals", "/ops/approvals"],
-      ["Audit log", "/ops/audit"],
+  it("the nav lists the seven sections in order, grouped, each with its route", () => {
+    expect(OPS_NAV_LINKS.map((l) => [l.group, l.label, l.href])).toEqual([
+      ["Activity", "Events", "/ops/events"],
+      ["Activity", "Ledger", "/ops/ledger"],
+      ["Activity", "Audit log", "/ops/audit"],
+      ["Checks", "Balances", "/ops/balances"],
+      ["Checks", "Reconciliation", "/ops/reconciliation"],
+      ["Checks", "Discrepancies", "/ops/discrepancies"],
+      ["Checks", "Approvals", "/ops/approvals"],
     ]);
     for (const link of OPS_NAV_LINKS) expect(pages).toContain(`${link.href.slice("/ops/".length)}/page.tsx`);
   });

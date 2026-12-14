@@ -1,4 +1,5 @@
-import { type EventSummary, summarizeEvent } from "@/lib/ops/event-summary";
+import { formatCents } from "@/lib/money";
+import { type EventSummary, summarizeEvent, withJournals } from "@/lib/ops/event-summary";
 import { type SQL, sql } from "drizzle-orm";
 import { recordAudit } from "@/lib/audit/record";
 import type { Executor } from "@/lib/db/client";
@@ -42,12 +43,16 @@ export interface EventFilters {
   category?: string;
   /** Exact match on the associated object ID. */
   objectId?: string;
+  /** Any of these associated object IDs (a case page's object and the purchase or transfer it belongs to). Not from the URL. */
+  objectIds?: readonly string[];
   /** More than one delivery, or any `duplicate_ignored` delivery (CONTRACTS §8). */
   duplicates?: boolean;
   /** 1-based. */
   page?: number;
   /** One customer's events, from the sidebar's switcher (never the URL). */
   businessAccountId?: string | null;
+  /** The search bar: matched against what happened, who, the customer, the IDs and the amount. */
+  q?: string;
 }
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -71,6 +76,7 @@ export function parseEventFilters(params: SearchParams): EventFilters {
     source: oneOf(DELIVERY_SOURCES, first(params.source)),
     category: first(params.category),
     objectId: first(params.objectId),
+    q: first(params.q),
     duplicates: first(params.duplicates) === "1" || first(params.duplicates) === "true",
     page: Number.isInteger(page) && page > 1 ? page : 1,
   };
@@ -85,6 +91,7 @@ export function eventFilterQuery(filters: EventFilters, extra: { page?: number }
   if (filters.category) params.set("category", filters.category);
   if (filters.objectId) params.set("objectId", filters.objectId);
   if (filters.duplicates) params.set("duplicates", "1");
+  if (filters.q) params.set("q", filters.q);
   if (extra.page && extra.page > 1) params.set("page", String(extra.page));
   const query = params.toString();
   return query ? `?${query}` : "";
@@ -113,6 +120,17 @@ function eventConditions(filters: EventFilters): SQL {
   if (filters.status) conditions.push(sql`e.status = ${filters.status}`);
   if (filters.category) conditions.push(sql`e.category like ${prefixPattern(filters.category)}`);
   if (filters.objectId) conditions.push(sql`e.associated_object_id = ${filters.objectId}`);
+  if (filters.objectIds) {
+    const ids = filters.objectIds.filter(Boolean);
+    conditions.push(
+      ids.length === 0
+        ? sql`false`
+        : sql`e.associated_object_id in (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+    );
+  }
   if (filters.outcome) {
     conditions.push(
       sql`exists (select 1 from webhook_deliveries d where d.increase_event_id = e.increase_event_id and d.outcome = ${filters.outcome})`,
@@ -158,10 +176,36 @@ export interface EventList {
   hasMore: boolean;
 }
 
+/** How far back a search looks: the newest events that pass the other filters. */
+export const SEARCH_SCAN_LIMIT = 2000;
+
+/**
+ * True when the search text appears in anything the row shows: what happened, who it involved, the
+ * customer, the event and object IDs, the category, the status, or the amount ("96", "$96.00").
+ * Case-insensitive; `search` is already lower case.
+ */
+export function eventMatchesSearch(row: EventListRow, search: string): boolean {
+  const amount = row.summary.amountCents === null ? null : formatCents(Math.abs(row.summary.amountCents));
+  const haystack = [
+    row.summary.title,
+    row.summary.counterparty,
+    row.summary.note,
+    row.businessAccountName,
+    row.eventId,
+    row.associatedObjectId,
+    row.category,
+    row.status,
+    amount,
+    amount?.replace(/[$,]/g, ""),
+  ];
+  return haystack.some((text) => text?.toLowerCase().includes(search));
+}
+
 /** Newest first (by the event's own time, then by when we first saw it). */
 export async function listEvents(exec: Executor, filters: EventFilters = {}): Promise<EventList> {
   const page = filters.page && filters.page > 1 ? filters.page : 1;
   const offset = (page - 1) * EVENTS_PAGE_SIZE;
+  const search = filters.q?.trim().toLowerCase() ?? "";
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select e.increase_event_id, e.category, e.associated_object_type, e.associated_object_id,
            e.event_created_at, e.first_received_at, e.status, e.last_error,
@@ -169,8 +213,22 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
            (select count(*) from journal_entries j where j.increase_event_id = e.increase_event_id) as journal_count,
            (select b.name from business_accounts b where b.id = ${eventCustomerId}) as account_name,
            m.object_type as mirror_type, m.status as mirror_status, m.amount_cents as mirror_amount, m.payload as mirror_payload,
-           pay.payee
+           pay.payee,
+           jj.journal_kinds, jj.posted_cents, jj.hold_cents, jj.journal_description,
+           exists (select 1 from journal_entries j
+                    where j.external_object_id = e.associated_object_id
+                      and j.increase_event_id is distinct from e.increase_event_id) as recorded_elsewhere
       from webhook_events e
+      left join lateral (
+        select array_agg(distinct j.kind) as journal_kinds,
+               min(j.description) as journal_description,
+               (select coalesce(sum(l.amount_cents), 0) from ledger_lines l join journal_entries j2 on j2.id = l.journal_id
+                 where j2.increase_event_id = e.increase_event_id and l.ledger_account_code = 'cust_posted') as posted_cents,
+               (select coalesce(sum(l.amount_cents), 0) from ledger_lines l join journal_entries j2 on j2.id = l.journal_id
+                 where j2.increase_event_id = e.increase_event_id and l.ledger_account_code = 'cust_holds') as hold_cents
+          from journal_entries j
+         where j.increase_event_id = e.increase_event_id
+      ) jj on true
       left join lateral (
         select o.object_type, o.status, o.amount_cents, o.payload
           from external_objects o
@@ -199,7 +257,7 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
       ) d on true
      where ${eventConditions(filters)}
      order by e.event_created_at desc nulls last, e.id desc
-     limit ${EVENTS_PAGE_SIZE + 1} offset ${offset}
+     limit ${search ? SEARCH_SCAN_LIMIT : EVENTS_PAGE_SIZE + 1} offset ${search ? 0 : offset}
   `);
   const mapped = rows.map(
     (r): EventListRow => ({
@@ -216,7 +274,14 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
       businessAccountName: toNullableString(r.account_name),
       forged: r.forged === true,
       lastError: toNullableString(r.last_error),
-      summary: summarizeEvent(
+      summary: withJournals(
+        String(r.category),
+        toStringArray(r.journal_kinds),
+        toSafeInteger(r.posted_cents ?? 0),
+        toSafeInteger(r.hold_cents ?? 0),
+        toNullableString(r.journal_description),
+        r.recorded_elsewhere === true,
+        summarizeEvent(
         String(r.category),
         r.mirror_type || r.payee
           ? {
@@ -227,10 +292,14 @@ export async function listEvents(exec: Executor, filters: EventFilters = {}): Pr
               payee: toNullableString(r.payee),
             }
           : null,
+        ),
       ),
     }),
   );
-  return { rows: mapped.slice(0, EVENTS_PAGE_SIZE), page, pageSize: EVENTS_PAGE_SIZE, hasMore: mapped.length > EVENTS_PAGE_SIZE };
+  // The search runs on the rows as shown (the summary is worked out here, not in SQL), over the
+  // newest SEARCH_SCAN_LIMIT events that pass the other filters, then pages.
+  const shown = search ? mapped.filter((row) => eventMatchesSearch(row, search)).slice(offset, offset + EVENTS_PAGE_SIZE + 1) : mapped;
+  return { rows: shown.slice(0, EVENTS_PAGE_SIZE), page, pageSize: EVENTS_PAGE_SIZE, hasMore: shown.length > EVENTS_PAGE_SIZE };
 }
 
 export interface DeliveryRow {
@@ -493,13 +562,25 @@ export const EXPORT_LIMIT = 10_000;
 
 /** One row per delivery of every event that matches the page's filters, newest event first. */
 export async function listDeliveriesForExport(exec: Executor, filters: EventFilters = {}): Promise<ExportDeliveryRow[]> {
+  // A search is matched on the rows as the page shows them, so find those events first.
+  let searched: SQL = sql`true`;
+  if (filters.q?.trim()) {
+    const ids: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const list = await listEvents(exec, { ...filters, page });
+      ids.push(...list.rows.map((r) => r.eventId));
+      if (!list.hasMore) break;
+    }
+    if (ids.length === 0) return [];
+    searched = sql`e.increase_event_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`;
+  }
   const rows = await exec.execute<Record<string, unknown>>(sql`
     select e.increase_event_id, e.category, e.associated_object_id, e.event_created_at,
            d.received_at, d.source, d.signature_valid, d.outcome, d.http_status,
            (select array_agg(j.id order by j.id) from journal_entries j where j.increase_event_id = e.increase_event_id) as journal_ids
       from webhook_events e
       join webhook_deliveries d on d.increase_event_id = e.increase_event_id
-     where ${eventConditions(filters)}
+     where ${eventConditions(filters)} and ${searched}
      order by e.event_created_at desc nulls last, e.id desc, d.received_at asc, d.id asc
      limit ${EXPORT_LIMIT}
   `);
